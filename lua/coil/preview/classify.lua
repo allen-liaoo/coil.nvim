@@ -1,49 +1,20 @@
--- Decide how to preview a target without relying on external tools like file(1).
+-- Decide how to preview a target without relying on external tools like file(1): the first
+-- previewer (see previewers.lua) that matches the file and can run.
+local previewers = require("coil.preview.previewers")
 local uv = vim.uv or vim.loop
 local M = {}
 
----@alias coil.PreviewKind "directory"|"text"|"image"|"video"|"audio"|"pdf"|"archive"|"binary"|"too_large"|"special"|"unreadable"|"remote"
+---@alias coil.PreviewKind "directory"|coil.PreviewerType|"binary"|"too_large"|"special"|"unreadable"|"remote"
 
 ---@class (exact) coil.ClassifyInfo
 ---@field stat? uv.fs_stat.result
 ---@field err? string
+---@field previewer? coil.Previewer The previewer that shows the file, or would if it could run
+---@field ext? string The extension the previewer matched
+---@field reason? string Why the previewer can't run (a program isn't installed, ...)
 
-local function set(list)
-  local ret = {}
-  for _, v in ipairs(list) do
-    ret[v] = true
-  end
-  return ret
-end
-
--- Formats recognized by extension. These never get a text preview, whatever their size.
-local by_extension = {
-  image = set({
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-    "tif",
-    "tiff",
-    "ico",
-    "avif",
-    "heic",
-    "svg",
-  }),
-  video = set({ "mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv" }),
-  audio = set({ "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac" }),
-  pdf = set({ "pdf" }),
-  archive = set({ "zip", "tar", "gz", "tgz", "xz", "bz2", "zst", "7z", "rar" }),
-}
-
----@param name string
----@return nil|string
-local function extension(name)
-  local ext = name:match("%.([^.]+)$")
-  return ext and ext:lower()
-end
+---Why a previewer can't run right now, or nil when it can
+---@alias coil.PreviewerBlocked fun(previewer: coil.Previewer): nil|string
 
 ---@param path string
 ---@param nbytes integer
@@ -59,27 +30,58 @@ local function read_head(path, nbytes)
   return data, read_err
 end
 
----The kind a file name's extension alone decides, if any (image, video, ...)
+---Go through `list` for a file called `name`, calling `visit` with each previewer that matches
+---it and can run, until `visit` returns a result. Without one, the result is about the first
+---matching previewer that can't run, if any. Once a previewer for some files (`exts` or `match`)
+---has matched, previewers for any file are skipped: a PDF whose tool is missing says so instead
+---of showing its text.
+---@param list coil.Previewer[]
+---@param path string
 ---@param name string
+---@param blocked coil.PreviewerBlocked
+---@param visit fun(previewer: coil.Previewer, ext?: string): nil|coil.PreviewKind, coil.ClassifyInfo?
 ---@return nil|coil.PreviewKind
-M.kind_by_name = function(name)
-  local ext = extension(name)
-  for kind, exts in pairs(by_extension) do
-    if ext and exts[ext] then
-      return kind
+---@return coil.ClassifyInfo
+M.walk = function(list, path, name, blocked, visit)
+  local first_blocked, named
+  for _, previewer in ipairs(list) do
+    local specific = previewer.exts ~= nil or previewer.match ~= nil
+    local matched = (specific or not named) and previewers.matches(previewer, path, name)
+    local ext = type(matched) == "string" and matched or nil
+    named = named or (matched and specific)
+    if matched then
+      local reason = blocked(previewer)
+      if reason then
+        first_blocked = first_blocked or { previewer = previewer, ext = ext, reason = reason }
+      elseif previewer.type == "none" and first_blocked then
+        -- What to install says more than "no preview"
+        break
+      else
+        local kind, info = visit(previewer, ext)
+        if kind then
+          return kind, info or {}
+        end
+      end
     end
   end
+  if first_blocked then
+    return first_blocked.previewer.type, first_blocked
+  end
+  return nil, {}
 end
 
 ---@param target coil.PreviewTarget
 ---@param opts coil.PreviewOpts
+---@param list coil.Previewer[]
+---@param blocked coil.PreviewerBlocked
 ---@return coil.PreviewKind
 ---@return coil.ClassifyInfo
-M.classify = function(target, opts)
-  if not target.path then
+M.classify = function(target, opts, list, blocked)
+  local path = target.path
+  if not path then
     return "remote", {}
   end
-  local stat, stat_err = uv.fs_stat(target.path)
+  local stat, stat_err = uv.fs_stat(path)
   if not stat then
     return "unreadable", { err = stat_err }
   end
@@ -90,22 +92,30 @@ M.classify = function(target, opts)
     return "special", { stat = stat }
   end
 
-  local kind = M.kind_by_name(target.name)
-  if kind then
-    return kind, { stat = stat }
-  end
-
-  if stat.size > opts.max_bytes then
-    return "too_large", { stat = stat }
-  end
-  local head, read_err = read_head(target.path, opts.sniff_bytes)
-  if not head then
-    return "unreadable", { stat = stat, err = read_err }
-  end
-  if head:find("\0", 1, true) then
+  local head, read_err
+  local kind, info = M.walk(list, path, target.name, blocked, function(previewer, ext)
+    local found = { stat = stat, previewer = previewer, ext = ext }
+    if previewer.type ~= "text" or previewer.action then
+      return previewer.type, found
+    end
+    -- The file's own text, if it is text: a NUL byte means it isn't, and the next previewer gets it
+    if stat.size > opts.max_bytes then
+      return "too_large", found
+    end
+    if not head and not read_err then
+      head, read_err = read_head(path, opts.sniff_bytes)
+    end
+    if not head then
+      return "unreadable", { stat = stat, err = read_err }
+    elseif not head:find("\0", 1, true) then
+      return "text", found
+    end
+  end)
+  if not kind then
     return "binary", { stat = stat }
   end
-  return "text", { stat = stat }
+  info.stat = stat
+  return kind, info
 end
 
 return M

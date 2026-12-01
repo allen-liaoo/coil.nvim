@@ -42,6 +42,27 @@ describe("config", function()
       { opts = { open_external = "yes" }, match = "open_external" },
       { opts = { edit_here = 1 }, match = "edit_here" },
       { opts = { preview = false }, match = "preview" },
+      {
+        opts = { preview = { previewers = { type = "text" } } },
+        match = "previewers must be a list",
+      },
+      { opts = { preview = { previewers = { {} } } }, match = "previewers[1].type must be one of" },
+      {
+        opts = { preview = { previewers = { { type = "none", exts = "zip" } } } },
+        match = "previewers[1].exts must be a list of extensions",
+      },
+      {
+        opts = { preview = { previewers = { { type = "output", exts = { "zip" } } } } },
+        match = "previewers[1].action must be a command (list of strings) or a function",
+      },
+      {
+        opts = { preview = { previewers = { { type = "text", action = "gzip" } } } },
+        match = "previewers[1].action must be a command (list of strings), a function or nil",
+      },
+      {
+        opts = { preview = { previewers = { { type = "text", match = "Makefile" } } } },
+        match = "previewers[1].match must be a function",
+      },
       { opts = { keymaps = { L = 1 } }, match = 'keymaps["L"]' },
       { opts = { keymaps = { L = "actions.go_inn" } }, match = "cancel, close, down, go_in" },
       { opts = { keymaps = { L = { "actions.go_in", mode = "i" } } }, match = "mode must be" },

@@ -52,8 +52,8 @@ describe("preview.show", function()
     vim.fn.system({ "mkfifo", dir .. "/pipe" })
     local cases = {
       { target("blob.dat"), "No preview for binary files" },
-      { target("song.mp3"), "No preview for audio files" },
-      { target("a.zip"), "No preview for archives" },
+      { target("song.mp3"), "No preview for .mp3 files" },
+      { target("a.zip"), "No preview for .zip files" },
       { target("big.txt"), "Larger than 4, so the text isn't shown", { max_bytes = 4 } },
       { target("pipe"), "Not a regular file (fifo)" },
       { target("missing.txt"), "^Cannot read this file: " },
@@ -74,6 +74,121 @@ describe("preview.show", function()
       local marks = vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
       assert.equals("Comment", marks[1] and marks[1][4].line_hl_group)
     end
+  end)
+
+  describe("with previewers", function()
+    before_each(function()
+      require("coil.preview.command").clear_cache()
+    end)
+
+    it("shows an action's output as it is", function()
+      h.write(dir .. "/a.zip", { "" })
+      local opts = {
+        previewers = { { type = "output", exts = { "zip" }, action = { "printf", "x\\ny\\n" } } },
+      }
+      preview.show(win, target("a.zip"), opts)
+      h.wait_lines(win, { "x", "y" })
+      local bufnr = vim.api.nvim_win_get_buf(win)
+      assert.is_false(vim.bo[bufnr].modifiable)
+      assert.is_true(vim.b[bufnr].coil_preview)
+
+      -- Cut short at max_lines, with a note
+      opts.max_lines = 1
+      preview.show(win, target("a.zip"), opts)
+      h.wait_lines(win, { "x", "(only the first 1 lines)" })
+    end)
+
+    it("says why an action failed", function()
+      h.write(dir .. "/bad.zip", { "" })
+      local opts = {
+        previewers = {
+          {
+            type = "output",
+            exts = { "zip" },
+            action = { "sh", "-c", "echo broken >&2; exit 1" },
+          },
+        },
+      }
+      preview.show(win, target("bad.zip"), opts)
+      h.wait_lines(win, { "No preview: broken" })
+    end)
+
+    it("shows decoded text highlighted as the file it holds", function()
+      h.write(dir .. "/notes.lua.rev", { "1 = x local" })
+      local opts = {
+        previewers = {
+          {
+            type = "text",
+            exts = { "rev" },
+            action = function(src, cb)
+              local line = vim.fn.readfile(src)[1]
+              cb({ table.concat(vim.fn.reverse(vim.split(line, " ")), " ") })
+            end,
+          },
+        },
+      }
+      preview.show(win, target("notes.lua.rev"), opts)
+      h.wait_lines(win, { "local x = 1" })
+      local bufnr = vim.api.nvim_win_get_buf(win)
+      assert.is_true(
+        vim.treesitter.highlighter.active[bufnr] ~= nil or vim.bo[bufnr].syntax == "lua"
+      )
+      -- Not the file's own text, so its lines aren't the file's
+      assert.is_false(preview.shows_text(win))
+    end)
+
+    it("says so when decoded text is binary", function()
+      h.write(dir .. "/a.tar.gz", { "" })
+      local opts = {
+        previewers = {
+          {
+            type = "text",
+            exts = { "gz" },
+            action = function(_, cb)
+              cb({ "ustar\0\0" })
+            end,
+          },
+        },
+      }
+      preview.show(win, target("a.tar.gz"), opts)
+      h.wait_lines(win, { "No preview for binary files" })
+    end)
+
+    it("turns off coil's previewers with none", function()
+      h.write(dir .. "/a.lua", { "x" })
+      preview.show(win, target("a.lua"), { previewers = { { type = "none", exts = { "lua" } } } })
+      assert.same({ "No preview for .lua files" }, h.win_lines(win))
+    end)
+
+    it("says what to install when a previewer's program is missing", function()
+      h.write(dir .. "/a.zip", { "" })
+      local opts = {
+        previewers = {
+          { type = "output", exts = { "zip" }, action = { "no-such-lister", "{src}" } },
+        },
+      }
+      preview.show(win, target("a.zip"), opts)
+      assert.same({ "Install no-such-lister to preview this file" }, h.win_lines(win))
+      opts.previewers[1].requires = { "sh", "also-missing" }
+      preview.show(win, target("a.zip"), opts)
+      assert.same({ "Install also-missing to preview this file" }, h.win_lines(win))
+    end)
+
+    it("drops a previewer's output once another file is shown", function()
+      h.write(dir .. "/slow.zip", { "" })
+      h.write(dir .. "/a.txt", { "a" })
+      local opts = {
+        previewers = {
+          { type = "output", exts = { "zip" }, action = { "sh", "-c", "sleep 0.2; echo late" } },
+        },
+      }
+      preview.show(win, target("slow.zip"), opts)
+      preview.show(win, target("a.txt"))
+      assert.is_false(h.wait(function()
+        return h.win_lines(win)[1] == "late"
+      end, 500))
+      assert.same({ "a" }, h.win_lines(win))
+    end)
   end)
 
   it("wipes the previous preview buffer", function()

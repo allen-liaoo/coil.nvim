@@ -81,12 +81,19 @@ M.tool_name = function(kind)
   return tool_names[kind]
 end
 
----Which kind of thumbnail a file gets, from its extension
+---Which kind of thumbnail a file gets, from the extension coil's previewers match
 ---@param path string
 ---@return coil.ThumbnailKind
 M.kind_of = function(path)
-  local kind = require("coil.preview.classify").kind_by_name(vim.fs.basename(path))
-  return (kind == "video" or kind == "pdf") and kind or "image"
+  local previewers = require("coil.preview.previewers")
+  local name = vim.fs.basename(path)
+  for _, previewer in ipairs(previewers.builtin) do
+    local kind = previewers.thumbnailer(previewer)
+    if kind and previewers.matches(previewer, path, name) then
+      return kind
+    end
+  end
+  return "image"
 end
 ---Where the thumbnail of a file at this size, length and modification time lives. A changed file
 ---gets a new name, so a stale thumbnail is never shown.

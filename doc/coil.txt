@@ -153,8 +153,12 @@ The defaults: >lua
       preview = {
         -- Text files larger than this get no text preview
         max_bytes = 2 * 1024 * 1024,
-        -- Read at most this many lines of a text file
+        -- Read at most this many lines of a text file or a previewer's
+        -- output
         max_lines = 1000,
+        -- Which files get which preview, tried before coil's own
+        -- (|coil-previewers|)
+        previewers = {},
         -- Bytes read to tell binary from text
         sniff_bytes = 8192,
         -- Draw images (and video frames, PDF pages) with image.nvim when it
@@ -175,8 +179,8 @@ The defaults: >lua
         -- Remote files (SSH, S3) are downloaded for a preview. Wait this
         -- long (ms) after the cursor stops on one before downloading it
         remote_delay_ms = 200,
-        -- Remote images, videos and PDFs larger than this aren't downloaded
-        -- (other files: max_bytes)
+        -- Remote files shown as a picture or a previewer's output larger
+        -- than this aren't downloaded (other files: max_bytes)
         remote_max_bytes = 20 * 1024 * 1024,
         -- Size limit of the downloaded copies, in MiB (false: none). They
         -- are deleted when Neovim exits.
@@ -193,6 +197,71 @@ The defaults: >lua
       },
     })
 <
+                                                             *coil-previewers*
+`preview.previewers` decides which files get which preview. Each previewer
+matches some files and says what to show. Yours are tried before coil's own,
+and the first that matches a file and can run is used. >lua
+    preview = {
+      previewers = {
+        -- A program's output, as it is: the paths in a zip file
+        {
+          type = "output",
+          exts = { "zip", "jar" },
+          action = { "unzip", "-Z1", "{src}" },
+        },
+        {
+          type = "output",
+          exts = { "tar.gz", "tgz" },
+          action = { "tar", "-tzf", "{src}" },
+        },
+        -- Decoded text, highlighted like the file inside (notes.md.gz as
+        -- markdown). After tar.gz, which ends in .gz too: the first
+        -- previewer that matches is used.
+        {
+          type = "text",
+          exts = { "gz" },
+          action = { "gzip", "-dc", "{src}" },
+        },
+        -- No preview for the files `match` picks
+        {
+          type = "none",
+          match = function(_, name) return vim.startswith(name, ".env") end,
+        },
+      },
+    },
+<
+Fields:
+- `type`: what to show.
+  - `"text"`: without `action`, the text of files that are text (no NUL byte
+    in the first `sniff_bytes`, at most `max_bytes`); entering the preview
+    pane reads all of it. With `action`, the text it gives,
+    highlighted like the file without the extension `exts` matched.
+  - `"output"`: the output of `action`, as it is.
+  - `"none"`: no preview, which turns off coil's own previewer for the same
+    files.
+- `exts`: extensions without the first dot, in any case. They can have dots
+  of their own (`"tar.gz"`). Left out, the previewer is for any file.
+- `match`: `function(path, name)` returning true for the files it handles
+  (for a remote file, `path` is its URL). With `exts`, both have to match.
+- `action`: a command, with `{src}` replaced by the file's path. Its output
+  is read up to `max_lines` lines, and then it is stopped. Or a Lua function
+  `function(src, cb)` that calls `cb(lines)`, or `cb(nil, err)` when it
+  fails.
+- `requires`: the programs it needs (default: the command's). A previewer
+  whose programs aren't installed is passed over, so the next one for the
+  same files can take its place; when none can, the preview says what to
+  install.
+- `parse` (`output`): `function(line)` returning what to show for a line of
+  output, or nil to leave the line out.
+
+Once a previewer with `exts` or `match` has matched a file, previewers for
+any file are passed over: a PDF whose thumbnail tool is missing says what to
+install instead of showing its text.
+
+coil's own previewers come after yours: pictures of images, videos and PDFs
+(|coil-setup|), no preview for audio files and archives, and the text of any
+other file that is text.
+
 ==============================================================================
 6. STANDALONE MODE                                         *coil-standalone*
 

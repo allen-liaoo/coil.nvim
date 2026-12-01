@@ -17,6 +17,19 @@ local function highlight(bufnr, path, lines)
   end
 end
 
+---A preview of `lines`, highlighted as the file at `path` would be
+---@param path string
+---@param lines string[]
+---@return integer bufnr
+M.show_lines = function(path, lines)
+  if #lines == 0 then
+    return buffer.message({ "(empty file)" })
+  end
+  local bufnr = buffer.scratch(lines)
+  highlight(bufnr, path, lines)
+  return bufnr
+end
+
 ---@param path string
 ---@param opts coil.PreviewOpts
 ---@return integer bufnr
@@ -25,12 +38,8 @@ M.render = function(path, opts)
   local ok, lines = pcall(vim.fn.readfile, path, "", opts.max_lines)
   if not ok then
     return buffer.message({ "Cannot read file: " .. tostring(lines) }), false
-  elseif #lines == 0 then
-    return buffer.message({ "(empty file)" }), false
   end
-  local bufnr = buffer.scratch(lines)
-  highlight(bufnr, path, lines)
-  return bufnr, true
+  return M.show_lines(path, lines), #lines > 0
 end
 
 ---Add the lines of the file at `path` past those its preview `bufnr` has (render() reads at most

@@ -129,6 +129,10 @@ local function check_types(new, prefix)
   if type(new.preview) ~= "table" then
     fail("%spreview must be a table, got %s", prefix, vim.inspect(new.preview))
   end
+  local previewers_err = require("coil.preview.previewers").check(new.preview.previewers)
+  if previewers_err then
+    fail("%spreview.%s", prefix, previewers_err)
+  end
   if type(new.keymaps) ~= "table" then
     fail("%skeymaps must be a table, got %s", prefix, vim.inspect(new.keymaps))
   end

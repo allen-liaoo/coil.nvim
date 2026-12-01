@@ -3,7 +3,10 @@
 -- injected via `fetch`.
 local buffer = require("coil.preview.buffer")
 local classify = require("coil.preview.classify")
+local command = require("coil.preview.command")
 local image = require("coil.preview.image")
+local output = require("coil.preview.providers.output")
+local previewers = require("coil.preview.previewers")
 local remote = require("coil.preview.remote")
 local text = require("coil.preview.providers.text")
 local thumbnail = require("coil.preview.thumbnail")
@@ -22,7 +25,8 @@ local M = {}
 
 ---@class (exact) coil.PreviewOpts
 ---@field max_bytes integer Files larger than this get no text preview
----@field max_lines integer Read at most this many lines of a text file
+---@field max_lines integer Read at most this many lines of a text file or a previewer's output
+---@field previewers coil.Previewer[] Tried before coil's own previewers (see previewers.lua)
 ---@field sniff_bytes integer Bytes read to detect binary content
 ---@field images boolean Draw images with image.nvim when it is installed and set up
 ---@field image_delay_ms integer Wait this long after an image's preview is shown before working on the image
@@ -30,7 +34,7 @@ local M = {}
 ---@field prefetch integer prefetch() prepares images up to this many entries from the cursor (0 for none)
 ---@field thumbnail_cache_mb number|false Size limit of the thumbnail cache in MiB (setup only; false for none)
 ---@field fetch? coil.Fetch Downloads remote targets (those without a local path)
----@field remote_max_bytes integer Remote images, videos and PDFs larger than this aren't downloaded (other remote files: max_bytes)
+---@field remote_max_bytes integer Remote files shown as a picture or a program's output larger than this aren't downloaded (other remote files: max_bytes)
 ---@field remote_delay_ms integer Wait this long after a remote file's preview is shown before downloading it
 ---@field remote_cache_mb number|false Size limit of the downloaded copies in MiB (setup only; false for none)
 
@@ -38,6 +42,7 @@ local M = {}
 local defaults = {
   max_bytes = 2 * 1024 * 1024,
   max_lines = 1000,
+  previewers = {},
   sniff_bytes = 8192,
   images = true,
   image_delay_ms = 100,
@@ -56,6 +61,8 @@ local config = vim.deepcopy(defaults)
 ---@param opts? table
 M.setup = function(opts)
   config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  -- A list replaces the default instead of merging into it entry by entry
+  config.previewers = opts and opts.previewers or {}
   thumbnail.setup({
     size = config.thumbnail_size,
     max_bytes = config.thumbnail_cache_mb and config.thumbnail_cache_mb * 1024 * 1024,
@@ -76,12 +83,19 @@ local generations = {}
 -- Each window's preview of a file's own text
 ---@type table<integer, coil.PreviewText>
 local texts = {}
+-- Each window's previewer action in progress, as the function that stops it
+---@type table<integer, fun()>
+local runs = {}
 
 ---@param winid integer
 ---@return integer
 local function next_generation(winid)
   image.clear(winid)
   texts[winid] = nil
+  if runs[winid] then
+    runs[winid]()
+    runs[winid] = nil
+  end
   generations[winid] = (generations[winid] or 0) + 1
   return generations[winid]
 end
@@ -116,7 +130,8 @@ local function place(winid, gen, bufnr)
   end
 end
 
--- Kinds whose preview is a picture, and what it shows
+-- What each thumbnail maker's picture shows
+---@type table<coil.ThumbnailKind, string>
 local pictures = {
   image = "the image",
   video = "a frame from the video",
@@ -137,30 +152,53 @@ local function format_size(size)
   end
 end
 
----Whether a picture of `kind` can be drawn (image.nvim, and the tool that makes its thumbnails)
----@param kind coil.PreviewKind
+---Why `previewer` can't run now (what to install or set up), or nil when it can
+---@param previewer coil.Previewer
 ---@param opts coil.PreviewOpts
----@return boolean
-local function can_draw(kind, opts)
-  return pictures[kind] ~= nil
-    and opts.images
-    and image.available()
-    and (kind == "image" or thumbnail.available(kind))
+---@return nil|string
+local function blocked(previewer, opts)
+  if previewer.type == "thumbnail" then
+    -- Drawn by image.nvim, from a thumbnail (images can do without: image.nvim scales the original)
+    local kind = previewers.thumbnailer(previewer)
+    if not kind then
+      return "No preview: unknown thumbnail maker " .. vim.inspect(previewer.action)
+    elseif not opts.images then
+      return "Image previews are off"
+    elseif not image.available() then
+      return "Set up image.nvim to see " .. pictures[kind]
+    elseif kind ~= "image" and not thumbnail.available(kind) then
+      return string.format("Install %s to see %s", thumbnail.tool_name(kind), pictures[kind])
+    end
+    return nil
+  end
+  local program = previewers.missing(previewer)
+  if program then
+    return string.format("Install %s to preview this file", program)
+  end
 end
 
----What the preview says for a file it shows neither text nor a picture of
+---The previewers for `opts` (the user's, then coil's), and what stops each one
+---@param opts coil.PreviewOpts
+---@return coil.Previewer[]
+---@return coil.PreviewerBlocked
+local function previewers_for(opts)
+  return previewers.all(opts.previewers),
+    function(previewer)
+      return blocked(previewer, opts)
+    end
+end
+
+---What the preview says for a file it shows no contents of
 ---@param kind coil.PreviewKind
 ---@param info coil.ClassifyInfo
 ---@param opts coil.PreviewOpts
 ---@return string
 local function message_for(kind, info, opts)
-  if pictures[kind] then
-    if not opts.images then
-      return "Image previews are off"
-    elseif not image.available() then
-      return "Set up image.nvim to see " .. pictures[kind]
-    end
-    return string.format("Install %s to see %s", thumbnail.tool_name(kind), pictures[kind])
+  if info.reason then
+    return info.reason
+  elseif kind == "none" then
+    return info.ext and string.format("No preview for .%s files", info.ext)
+      or "No preview for this file"
   elseif kind == "too_large" then
     return string.format("Larger than %s, so the text isn't shown", format_size(opts.max_bytes))
   elseif kind == "special" then
@@ -169,8 +207,6 @@ local function message_for(kind, info, opts)
     return "Cannot read this file: " .. (info.err or "unknown error")
   elseif kind == "remote" then
     return "No preview: coil can't download files from here"
-  elseif kind == "archive" then
-    return "No preview for archives"
   elseif kind == "directory" then
     return "No preview for directories"
   end
@@ -184,7 +220,7 @@ end
 ---@param winid integer
 ---@param gen integer
 ---@param target coil.PreviewTarget
----@param kind "image"|"video"|"pdf"
+---@param kind coil.ThumbnailKind
 ---@param info coil.ClassifyInfo
 ---@param opts coil.PreviewOpts
 local function show_picture(winid, gen, target, kind, info, opts)
@@ -225,14 +261,60 @@ local function show_picture(winid, gen, target, kind, info, opts)
   end, opts.image_delay_ms)
 end
 
+---Show the output of a previewer's action: as it is, text highlighted like the file
+---@param winid integer
+---@param gen integer
+---@param target coil.PreviewTarget
+---@param kind "text"|"output"
+---@param info coil.ClassifyInfo
+---@param opts coil.PreviewOpts
+local function show_output(winid, gen, target, kind, info, opts)
+  local path = assert(target.path)
+  local loading = buffer.scratch({ "" })
+  buffer.set_status(loading, "Loading...")
+  place(winid, gen, loading)
+  local cancel = command.run(
+    assert(info.previewer),
+    path,
+    assert(info.stat),
+    opts.max_lines,
+    function(result)
+      if not is_latest(winid, gen) then
+        return
+      end
+      runs[winid] = nil
+      local bufnr
+      if kind == "output" or #result.lines == 0 then
+        bufnr = output.render(result)
+      elseif table.concat(result.lines, "\n"):find("\0", 1, true) then
+        -- Decoded, but not to text (a tarball through gzip)
+        bufnr = buffer.message({ message_for("binary", {}, opts) })
+      else
+        -- Highlighted as the file without the extension the previewer matched, so `notes.md.gz`
+        -- decoded is markdown
+        local name = info.ext and path:sub(1, -#info.ext - 2) or path
+        bufnr = text.show_lines(name, result.lines)
+        output.add_notes(bufnr, output.notes(result))
+      end
+      place(winid, gen, bufnr)
+    end
+  )
+  if cancel and is_latest(winid, gen) then
+    runs[winid] = cancel
+  end
+end
+
 ---Preview a local file
 ---@param winid integer
 ---@param gen integer
 ---@param target coil.PreviewTarget
 ---@param opts coil.PreviewOpts
 local function show_file(winid, gen, target, opts)
-  local kind, info = classify.classify(target, opts)
-  if kind == "text" then
+  local kind, info = classify.classify(target, opts, previewers_for(opts))
+  local previewer = info.previewer
+  if info.reason or not previewer then
+    -- Nothing to run
+  elseif kind == "text" and not previewer.action then
     local bufnr, own_text = text.render(assert(target.path), opts)
     place(winid, gen, bufnr)
     if own_text then
@@ -240,9 +322,11 @@ local function show_file(winid, gen, target, opts)
       texts[winid] = { path = assert(target.path), bufnr = bufnr, cut = cut }
     end
     return
-  elseif can_draw(kind, opts) then
-    ---@cast kind "image"|"video"|"pdf"
-    return show_picture(winid, gen, target, kind, info, opts)
+  elseif kind == "text" or kind == "output" then
+    return show_output(winid, gen, target, kind, info, opts)
+  elseif kind == "thumbnail" then
+    local thumbnailer = assert(previewers.thumbnailer(previewer))
+    return show_picture(winid, gen, target, thumbnailer, info, opts)
   end
   place(winid, gen, buffer.message({ message_for(kind, info, opts) }))
 end
@@ -257,15 +341,21 @@ local function show_remote(winid, gen, target, opts)
     release_download(winid)
     return place(winid, gen, buffer.message({ message_for("remote", {}, opts) }))
   end
-  -- Files whose extension alone decides their message: downloading them wouldn't change it
-  local kind = classify.kind_by_name(target.name)
-  local limit = kind and opts.remote_max_bytes or opts.max_bytes
+  -- The previewer that would get the file, decided by name. When it shows nothing, or can't
+  -- run, downloading the file wouldn't change the message.
+  local list, is_blocked = previewers_for(opts)
+  local kind, info = classify.walk(list, target.url, target.name, is_blocked, function(p, ext)
+    return p.type, { previewer = p, ext = ext }
+  end)
+  -- The file's own text, decided by its content once downloaded
+  local plain = not kind or (kind == "text" and not info.previewer.action)
+  local limit = plain and opts.max_bytes or opts.remote_max_bytes
   local msg
-  if kind and not can_draw(kind, opts) then
-    msg = message_for(kind, {}, opts)
+  if info.reason or kind == "none" then
+    msg = message_for(assert(kind), info, opts)
   elseif target.size and target.size > limit then
-    msg = kind and string.format("Larger than %s, so it isn't downloaded", format_size(limit))
-      or message_for("too_large", {}, opts)
+    msg = plain and message_for("too_large", {}, opts)
+      or string.format("Larger than %s, so it isn't downloaded", format_size(limit))
   end
   if msg then
     release_download(winid)
@@ -315,11 +405,16 @@ local function show_remote(winid, gen, target, opts)
   end, opts.remote_delay_ms)
 end
 
----The kind of preview `target` gets (text, image, binary, ...)
+---The kind of preview `target` gets (text, thumbnail, binary, ...), whether or not its previewer
+---can run here: what the file is doesn't depend on what is installed
 ---@param target coil.PreviewTarget
 ---@return coil.PreviewKind
 M.kind = function(target)
-  return (classify.classify(target, config))
+  return (
+    classify.classify(target, config, previewers.all(config.previewers), function()
+      return nil
+    end)
+  )
 end
 
 ---Show a preview of `target` in `winid`
@@ -405,10 +500,17 @@ M.prefetch = function(winid, targets)
       return
     end
     local files = {}
+    local list, is_blocked = previewers_for(config)
     for _, target in ipairs(targets) do
       if target.path and not target.is_dir and not target.unsaved then
-        local kind = classify.kind_by_name(target.name)
-        local stat = pictures[kind] and thumbnail.available(kind) and uv.fs_stat(target.path)
+        -- Decided by name: a previewer that reads the content (text) stops the search
+        local kind, info = classify.walk(list, target.path, target.name, is_blocked, function(p)
+          return p.type, { previewer = p }
+        end)
+        local thumbnailer = kind == "thumbnail"
+          and not info.reason
+          and previewers.thumbnailer(assert(info.previewer))
+        local stat = thumbnailer and thumbnail.available(thumbnailer) and uv.fs_stat(target.path)
         if stat and stat.type == "file" then
           table.insert(files, { path = target.path, stat = stat })
         end

@@ -1,23 +1,49 @@
 # Preview
 
 `preview/` shows a target in any window and knows nothing about oil or panes. A file's preview is
-its text or a picture of it (images, video frames, PDF pages), and nothing else; any other file
-gets one dimmed line saying why. File details are oil's columns' job.
+what its previewer gives: its text, a program's output, or a picture of it (images, video frames,
+PDF pages); any other file gets one dimmed line saying why. File details are oil's columns' job.
 
 ## Design rules
 
 - **Newest preview wins.** Each window has a generation counter bumped by every `show`/`clear`;
-  asynchronous work (thumbnails, downloads) checks it before touching the window.
+  asynchronous work (thumbnails, downloads, previewer actions) checks it before touching the
+  window.
 - **Preview buffers are scratch and wiped when replaced**, entered or not (see
   [Entering the preview](#entering-the-preview)). They work in `winfixbuf` windows and never move
   focus, background tabs included (see [Neovim](neovim.md)).
-- **Classification never runs external tools** (no `file(1)`): stat, extension, size, then a NUL
-  byte in the first `sniff_bytes`. Fifos, sockets and devices are never opened (reading a fifo
-  can hang). Extensions decide media kinds whatever the size, so a large video still gets a frame.
+- **Classification never runs external tools** (no `file(1)`): stat, then the previewers'
+  extensions and `match` functions, then for plain text the size and a NUL byte in the first
+  `sniff_bytes`. Fifos, sockets and devices are never opened (reading a fifo can hang).
+  Extensions decide whatever the size, so a large video still gets a frame.
 - **Text previews don't set `filetype`**, so no ftplugins run and no language servers attach.
   Highlighting comes from Tree-sitter when a parser exists, otherwise the filetype's regex syntax
   file (which covers nearly every language; Neovim ships few Tree-sitter parsers, and the
   standalone build dropped nvim-treesitter's grammars to save 40 MB).
+
+## Previewers
+
+`preview/previewers.lua` holds coil's own previewers and how one matches a file; `classify.walk`
+goes through the user's, then coil's, and `preview.show` runs the one it picks. The user-facing
+rules are in the README.
+
+- **Data, not code:** a previewer is `{ type, exts?, match?, action?, requires?, parse? }`.
+  coil's own formats are previewers like the user's, at the end of the list, so a user's previewer
+  for the same files wins, and `type = "none"` turns one off.
+- **Can it run** is separate from **does it match**: `requires` (default: a command's program),
+  and for pictures `images`, image.nvim and the thumbnail tool. One that can't run passes the file
+  on, so a list can fall back from one program to another. Once a previewer for some files
+  (`exts`/`match`) has matched, previewers for any file are skipped, and a `none` reached only
+  past ones that can't run gives way to what to install: the message names the missing piece
+  instead of showing a PDF's raw text or "no preview".
+- **`preview.kind` ignores whether it can run**, so `open_external` treats a PDF as a picture
+  whether or not poppler is installed.
+- **Actions are bounded** (`preview/command.lua`): a command is stopped after `max_lines` lines
+  of output, or when the window moves on (the window's run is stopped with its generation); Lua
+  actions are cut to `max_lines`. Outputs are cached in memory by path, size, mtime, `max_lines`
+  and action.
+- **Only plain `text` previews have the file's lines.** Text from an action isn't the file's
+  content, so entering the pane reads nothing more and the open keys don't place the cursor.
 
 ## Entering the preview
 
@@ -138,8 +164,10 @@ never stalled more than 34 ms.
 A target without a local path (SSH, S3) is previewed from a downloaded copy (`preview/remote.lua`,
 with the `fetch` the caller passes; for coil, `bridge.fetcher`).
 
-- **Nothing is downloaded that couldn't be shown.** Extension and the size from oil's listing
-  rule out audio, archives, undrawable pictures and anything over the limits before any transfer.
+- **Nothing is downloaded that couldn't be shown.** The previewer the file's name picks, and the
+  size from oil's listing, rule out `none` files, previewers that can't run, and anything over the
+  limits before any transfer (`remote_max_bytes` for pictures and actions, `max_bytes` for plain
+  text).
 - **Only where the cursor rests:** the download starts `remote_delay_ms` after the preview shows
   the file, a redraw of the same file joins the running download, and moving on stops it.
 - **Never prompts:** `scp -C -o BatchMode=yes` (plus oil's `extra_scp_args`), `aws s3 cp` (plus

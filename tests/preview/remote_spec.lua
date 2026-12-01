@@ -117,9 +117,26 @@ describe("remote previews", function()
     assert.equals(2, #fetches)
   end)
 
+  it("downloads files for previewers that run a program, up to remote_max_bytes", function()
+    files["oil-ssh://host/a.zip"] = "abc"
+    local opts = {
+      previewers = { { type = "output", exts = { "zip" }, action = { "cat", "{src}" } } },
+      max_bytes = 1,
+      remote_max_bytes = 3,
+    }
+    show(target("a.zip", 3), opts)
+    wait_for({ "abc" })
+    show(target("b.zip", 4), opts)
+    assert.same({ "Larger than 3, so it isn't downloaded" }, h.win_lines(win))
+    opts.previewers[1].action = { "no-such-lister", "{src}" }
+    show(target("a.zip", 3), opts)
+    assert.same({ "Install no-such-lister to preview this file" }, h.win_lines(win))
+    assert.equals(1, #fetches)
+  end)
+
   it("doesn't download files the extension or size rule out", function()
     show(target("song.mp3"))
-    assert.same({ "No preview for audio files" }, h.win_lines(win))
+    assert.same({ "No preview for .mp3 files" }, h.win_lines(win))
     show(target("big.txt", 10), { max_bytes = 4 })
     assert.same({ "Larger than 4, so the text isn't shown" }, h.win_lines(win))
     show(target("photo.png"))

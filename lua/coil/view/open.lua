@@ -25,11 +25,9 @@ end
 
 -- The kinds of file `open_external` hands to another program
 local EXTERNAL_KINDS = {
-  image = true,
-  video = true,
-  audio = true,
-  pdf = true,
-  archive = true,
+  thumbnail = true,
+  output = true,
+  none = true,
   binary = true,
 }
 
