@@ -2,6 +2,7 @@
 -- the parent pane lists its parent directory, the preview pane shows the entry under its cursor.
 local bridge = require("coil.oil_bridge")
 local config = require("coil.config")
+local layout = require("coil.view.layout")
 local open = require("coil.view.open")
 local preview = require("coil.preview")
 local side = require("coil.view.side")
@@ -142,6 +143,9 @@ M.preview = function(view, force)
   if url == st.preview_url and not force then
     return
   end
+  -- Leaving an oil directory, which sets window options of its own
+  local shown = vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_buf(winid)
+  local restyle = url ~= st.preview_url and shown and not vim.b[shown].coil_preview
   st.preview_url = url
   if target and target.is_dir and not target.unsaved then
     set_winbar(winid, target.name .. "/")
@@ -163,6 +167,9 @@ M.preview = function(view, force)
     set_winbar(winid, "")
     side.release(winid)
     preview.clear(winid)
+  end
+  if restyle and not side.shows_dir(winid) then
+    layout.plain(winid)
   end
   -- Covers synchronous placements; directory listings land later and are re-titled by BufWinEnter
   apply_title(winid)

@@ -160,6 +160,12 @@ Commands typed in the middle pane that open something, such as `:Oil`, `:edit fi
 `:vsplit`, run in your editing tab instead, so plain oil is always one command away, even for the
 directory the middle pane shows.
 
+The preview pane is an ordinary window, with your line numbers, sign column and wrapping. Its
+preview is read-only. While you browse, a text file's preview has its first `max_lines` lines;
+entering the pane (`<C-p>`, a window key or a click) reads the rest, to scroll and search all of
+it. oil's open keys there (`<CR>`, and its split and tab keys) open the file as they do in the
+middle pane, with the cursor on the line you were looking at.
+
 See also: [Lua API](doc/api.md), [highlight groups](doc/highlights.md), and `:help coil` inside Neovim.
 
 ## Options

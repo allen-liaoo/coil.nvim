@@ -6,6 +6,7 @@ local bridge = require("coil.oil_bridge")
 local choose = require("coil.view.choose")
 local config = require("coil.config")
 local open = require("coil.view.open")
+local preview = require("coil.preview")
 local side = require("coil.view.side")
 local state = require("coil.view.state")
 local sync = require("coil.view.sync")
@@ -15,7 +16,8 @@ local DESC_PREFIX = "coil: "
 
 ---@param view coil.View
 ---@param how coil.OpenHow
-local function select_entry(view, how)
+---@param cursor? integer[] Where to put the cursor in the file, if it opens in this Neovim
+local function select_entry(view, how, cursor)
   local choosing = choose.file() ~= nil
   if choosing and choose.visual() then
     return choose.selection()
@@ -31,9 +33,24 @@ local function select_entry(view, how)
       -- Opened in another program. (Split and tab keys always open here.)
       return
     else
-      open.in_editing_tab(view, bufnr, how)
+      open.in_editing_tab(view, bufnr, how, cursor)
     end
   end)
+end
+
+---If `keymap` is one of oil's keys that open the entry: true, and how it opens (nil: in place)
+---@param keymap coil.OilKeymap
+---@return boolean
+---@return coil.OpenHow
+local function opens(keymap)
+  local action, opts = keymap.action, keymap.opts
+  if action == "select" then
+    return true,
+      (opts.vertical and "vsplit") or (opts.horizontal and "split") or (opts.tab and "tab")
+  elseif action == "select_vsplit" or action == "select_split" or action == "select_tab" then
+    return true, action:sub(#"select_" + 1) --[[@as coil.OpenHow]]
+  end
+  return false, nil
 end
 
 local close = actions.list.close.callback
@@ -44,12 +61,15 @@ local close = actions.list.close.callback
 ---@return nil|fun(view: coil.View) run
 ---@return boolean? visual Also in visual mode, where oil opens every selected entry
 local function override(keymap)
-  local action, opts = keymap.action, keymap.opts
-  local how
-  if action == "select" then
-    how = (opts.vertical and "vsplit") or (opts.horizontal and "split") or (opts.tab and "tab")
-  elseif action == "select_vsplit" or action == "select_split" or action == "select_tab" then
-    how = action:sub(#"select_" + 1)
+  local action = keymap.action
+  local is_open, how = opens(keymap)
+  if is_open then
+    -- Without the wrap, oil would open files (and the selection) in splits of the middle pane
+    return how and ("open in a " .. how .. " in the editing tab") or "open",
+      function(view)
+        select_entry(view, how)
+      end,
+      true
   elseif action == "preview" then
     return "jump into the preview pane",
       function(view)
@@ -63,15 +83,8 @@ local function override(keymap)
       end
   elseif action == "close" then
     return "close the column view", close
-  else
-    return nil
   end
-  -- Without the wrap, oil would open files (and the selection) in splits of the middle pane
-  return how and ("open in a " .. how .. " in the editing tab") or "open",
-    function(view)
-      select_entry(view, how)
-    end,
-    true
+  return nil
 end
 
 ---Whether a keymap's configured mode includes `mode` ("n" or "x")
@@ -191,11 +204,24 @@ M.wrap_buffer = function(bufnr)
   end
 end
 
----Keys in the preview pane's buffers, which coil creates, so no wrapping is needed: oil's preview
----keys go back to the middle pane, and the close keys (coil's and oil's) close the view
+---Keys in the preview pane's buffers, which coil creates, so no wrapping is needed: oil's
+---preview keys go back to the middle pane, oil's open keys open the file (at the cursor's line,
+---in a text preview), and the close keys (coil's and oil's) close the view
 ---@param view coil.View
 ---@param bufnr integer
 local function map_preview_buffer(view, bufnr)
+  for _, keymap in ipairs(bridge.oil_keymaps()) do
+    local is_open, how = opens(keymap)
+    if is_open and covers(keymap.mode, "n") then
+      vim.keymap.set("n", keymap.lhs, function()
+        local pane = view.panes.preview
+        -- A text preview's lines are the file's; anything else (a listing) only opens the file
+        local cursor = preview.shows_text(pane) and vim.api.nvim_win_get_cursor(pane) or nil
+        vim.api.nvim_set_current_win(view.panes.current)
+        select_entry(view, how, cursor)
+      end, { buffer = bufnr, nowait = true, desc = DESC_PREFIX .. "open the file here" })
+    end
+  end
   for _, lhs in ipairs(oil_keys("preview")) do
     vim.keymap.set("n", lhs, function()
       vim.api.nvim_set_current_win(view.panes.current)
@@ -323,7 +349,7 @@ M.attach = function(view)
   })
   vim.api.nvim_create_autocmd("WinEnter", {
     group = view.group,
-    desc = "Preview pane keys; the parent pane and directory previews are display-only",
+    desc = "A text preview gets the rest of its file; the parent pane and directory previews are display-only",
     callback = function()
       local winid = vim.api.nvim_get_current_win()
       local msg
@@ -334,6 +360,9 @@ M.attach = function(view)
         -- it would let it be edited, and run oil's keys in the preview pane
         msg = "Directory previews are display-only"
       elseif winid == view.panes.preview then
+        -- While browsing, a text preview has only the first max_lines lines; entered, it can
+        -- be scrolled to the end
+        preview.read_all(winid)
         -- Covers buffers placed before these autocmds existed
         return map_preview_buffer(view, vim.api.nvim_get_current_buf())
       else

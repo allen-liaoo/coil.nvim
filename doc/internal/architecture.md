@@ -20,7 +20,11 @@ Dependencies run one way: `view/` uses `preview/` and the bridge; `preview/` use
   highlighted `CoilParentSelected` through `winhighlight`) on the middle directory. At the root it
   is empty.
 - **Preview pane:** the entry under the middle cursor. A directory is shown as its oil buffer
-  (`view/side.lua`); anything else goes through `preview/`.
+  (`view/side.lua`); anything else goes through `preview/`. Entering the pane on a text preview
+  reads the rest of the file into it (`preview.read_all`, from the `WinEnter` in `view/keys.lua`);
+  it stays read-only, and oil's open keys there open the file at the cursor's line. The pane has
+  the user's own window options (`layout.plain`: the global values), set again when an oil
+  directory leaves it, since those set their own.
 
 Whatever puts a directory in the middle pane triggers the same refresh: coil's `L`/`H`, oil's own
 `-` or `<CR>`, `:Coil dir`. The triggers, and why each exists:

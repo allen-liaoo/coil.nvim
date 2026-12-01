@@ -171,12 +171,14 @@ end
 
 ---Forget `winid`'s oil buffer before something else goes in: its conceal match and cursorline
 ---would apply to whatever the window shows next, and so would oil's window options (such as a
----sign column for git status signs, which a text preview doesn't need)
+---sign column for git status signs). The preview pane then gets its plain options back (see
+---layout.plain); this resets what the parent pane needs.
 ---@param winid integer
 M.release = function(winid)
+  local showing = M.shows_dir(winid)
   clear_match(winid)
   shown[winid] = nil
-  if vim.api.nvim_win_is_valid(winid) then
+  if showing then
     vim.wo[winid].cursorline = false
     vim.wo[winid].conceallevel = 0
     vim.wo[winid].signcolumn = "no"

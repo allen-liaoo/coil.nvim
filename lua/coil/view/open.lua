@@ -102,7 +102,8 @@ end
 ---@param view coil.View
 ---@param bufnr integer
 ---@param how coil.OpenHow
-M.in_editing_tab = function(view, bufnr, how)
+---@param cursor? integer[] Where to put the cursor, {line, column}
+M.in_editing_tab = function(view, bufnr, how, cursor)
   local winid = editing_window(view)
   if winid then
     vim.api.nvim_set_current_win(winid)
@@ -122,6 +123,9 @@ M.in_editing_tab = function(view, bufnr, how)
   -- Ignore swapfile warnings, like oil does
   if not ok and err and not err:match("^Vim:E325:") then
     vim.notify("[coil] " .. err, vim.log.levels.ERROR)
+  end
+  if cursor then
+    pcall(vim.api.nvim_win_set_cursor, 0, cursor)
   end
   view.origin = { tab = vim.api.nvim_get_current_tabpage(), win = vim.api.nvim_get_current_win() }
 end

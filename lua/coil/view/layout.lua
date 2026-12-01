@@ -4,29 +4,63 @@ local buffer = require("coil.preview.buffer")
 local util = require("coil.util")
 local M = {}
 
--- Options shared by the two read-only side panes
-local side_options = {
-  number = false,
-  relativenumber = false,
-  signcolumn = "no",
-  foldcolumn = "0",
-  wrap = false,
-  -- Stop :edit and friends from replacing the pane's buffer; coil swaps buffers itself
-  winfixbuf = true,
-}
+-- Stop :edit and friends from replacing the pane's buffer; coil swaps buffers itself
+local fixed = { winfixbuf = true }
 
 ---@type table<coil.PaneRole, table<string, any>>
 local pane_options = {
-  -- The directory the middle pane shows is marked by the cursorline (see side.lua)
-  parent = vim.tbl_extend("force", side_options, {
+  -- A compact list; the directory the middle pane shows is marked by the cursorline (see side.lua)
+  parent = vim.tbl_extend("force", fixed, {
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
+    wrap = false,
     winfixwidth = true,
     winhighlight = "CursorLine:CoilParentSelected",
   }),
   -- oil applies its own window options to the middle pane
   current = { winfixwidth = true },
-  -- The preview pane absorbs width changes, so it has no winfixwidth
-  preview = side_options,
+  -- Otherwise an ordinary window (see M.plain). It absorbs width changes, so no winfixwidth.
+  preview = fixed,
 }
+
+-- Window options coil sets itself, or that belong to one window and its size
+local own_options = {
+  winfixbuf = true,
+  winfixwidth = true,
+  winfixheight = true,
+  previewwindow = true,
+  scroll = true,
+}
+
+-- Each preview pane's plain window options (see M.plain)
+---@type table<integer, table<string, any>>
+local plain_values = {}
+
+---The window options a new window would get: their global values (line numbers, sign column,
+---wrapping, ... as the user set them), except coil's own and global-local ones. Neovim keeps a
+---window option's global value per window, so this reads the current window's.
+---@return table<string, any>
+local function global_window_options()
+  local values = {}
+  for name, info in pairs(vim.api.nvim_get_all_options_info()) do
+    if info.scope == "win" and not info.global_local and not own_options[name] then
+      values[name] = vim.api.nvim_get_option_value(name, { scope = "global" })
+    end
+  end
+  return values
+end
+
+---Give the preview pane `winid` its plain window options back: the ones a new window got when the
+---view opened. oil's buffers (directory previews) and files' ftplugins set their own. Sets both
+---the window's values and its global ones, which a buffer that enters the window next starts with.
+---@param winid integer
+M.plain = function(winid)
+  for name, value in pairs(plain_values[winid] or {}) do
+    pcall(vim.api.nvim_set_option_value, name, value, { win = winid })
+  end
+end
 
 ---Split `total` columns between the three panes by `ratio`, leaving room for the two separators
 ---@param total integer Columns available to the panes, including separators
@@ -49,6 +83,9 @@ M.open = function(current)
     vim.api.nvim_open_win(buffer.message({}), false, { split = "right", win = current })
   ---@type coil.Panes
   local panes = { parent = parent, current = current, preview = preview }
+  -- A window split from an oil window starts with oil's options
+  plain_values[preview] = global_window_options()
+  M.plain(preview)
   for role, winid in pairs(panes) do
     util.set_win_options(winid, pane_options[role])
     vim.w[winid].coil_pane = role

@@ -20,16 +20,33 @@ end
 ---@param path string
 ---@param opts coil.PreviewOpts
 ---@return integer bufnr
+---@return boolean own_text The buffer has the file's lines (not a message)
 M.render = function(path, opts)
   local ok, lines = pcall(vim.fn.readfile, path, "", opts.max_lines)
   if not ok then
-    return buffer.message({ "Cannot read file: " .. tostring(lines) })
+    return buffer.message({ "Cannot read file: " .. tostring(lines) }), false
   elseif #lines == 0 then
-    return buffer.message({ "(empty file)" })
+    return buffer.message({ "(empty file)" }), false
   end
   local bufnr = buffer.scratch(lines)
   highlight(bufnr, path, lines)
-  return bufnr
+  return bufnr, true
+end
+
+---Add the lines of the file at `path` past those its preview `bufnr` has (render() reads at most
+---max_lines). Lines are only added, so windows keep their cursor.
+---@param bufnr integer
+---@param path string
+M.read_rest = function(bufnr, path)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  local have = vim.api.nvim_buf_line_count(bufnr)
+  if not ok or #lines <= have then
+    return
+  end
+  vim.bo[bufnr].modifiable = true
+  vim.api.nvim_buf_set_lines(bufnr, have, -1, false, vim.list_slice(lines, have + 1))
+  vim.bo[bufnr].modifiable = false
+  vim.bo[bufnr].modified = false
 end
 
 return M

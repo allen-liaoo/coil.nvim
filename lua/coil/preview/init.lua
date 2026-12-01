@@ -68,10 +68,20 @@ end
 ---@type table<integer, integer>
 local generations = {}
 
+---@class (exact) coil.PreviewText
+---@field path string
+---@field bufnr integer
+---@field cut boolean Only the first max_lines lines were read
+
+-- Each window's preview of a file's own text
+---@type table<integer, coil.PreviewText>
+local texts = {}
+
 ---@param winid integer
 ---@return integer
 local function next_generation(winid)
   image.clear(winid)
+  texts[winid] = nil
   generations[winid] = (generations[winid] or 0) + 1
   return generations[winid]
 end
@@ -223,7 +233,13 @@ end
 local function show_file(winid, gen, target, opts)
   local kind, info = classify.classify(target, opts)
   if kind == "text" then
-    return place(winid, gen, text.render(assert(target.path), opts))
+    local bufnr, own_text = text.render(assert(target.path), opts)
+    place(winid, gen, bufnr)
+    if own_text then
+      local cut = vim.api.nvim_buf_line_count(bufnr) >= opts.max_lines
+      texts[winid] = { path = assert(target.path), bufnr = bufnr, cut = cut }
+    end
+    return
   elseif can_draw(kind, opts) then
     ---@cast kind "image"|"video"|"pdf"
     return show_picture(winid, gen, target, kind, info, opts)
@@ -329,6 +345,27 @@ M.show = function(winid, target, opts)
   end
   release_download(winid)
   show_file(winid, gen, target, o)
+end
+
+---Whether `winid` shows a file's own text, so its lines are the file's lines
+---@param winid integer
+---@return boolean
+M.shows_text = function(winid)
+  local text = texts[winid]
+  return text ~= nil
+    and vim.api.nvim_win_is_valid(winid)
+    and vim.api.nvim_win_get_buf(winid) == text.bufnr
+end
+
+---Add the rest of the file to `winid`'s text preview, when show() read only the first max_lines
+---lines, so all of it can be scrolled. The cursor stays where it is.
+---@param winid integer
+M.read_all = function(winid)
+  local text_preview = texts[winid]
+  if text_preview and text_preview.cut and M.shows_text(winid) then
+    text.read_rest(text_preview.bufnr, text_preview.path)
+    text_preview.cut = false
+  end
 end
 
 ---Stop previewing in `winid` without placing a buffer, because something else will show there:

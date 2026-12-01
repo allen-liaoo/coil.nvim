@@ -216,16 +216,22 @@ describe("pane sync", function()
     move_to(view, "sub/")
     h.wait_lines(view.panes.preview, { "inner.txt" })
     h.wait_lines(view.panes.parent, { "proj/", "zdir/", "other.txt" })
+    move_to(view, "a.txt")
+    h.wait_lines(view.panes.preview, { "hello" })
     vim.o.number = false
 
+    -- The parent pane is a compact list, the preview pane an ordinary window
+    assert.is_false(vim.wo[view.panes.parent].number)
+    assert.is_false(vim.wo[view.panes.parent].wrap)
+    assert.equals("no", vim.wo[view.panes.parent].signcolumn)
+    assert.is_true(vim.wo[view.panes.preview].number)
+    assert.equals(vim.go.wrap, vim.wo[view.panes.preview].wrap)
+    assert.equals(vim.go.signcolumn, vim.wo[view.panes.preview].signcolumn)
     for _, winid in ipairs({ view.panes.parent, view.panes.preview }) do
-      assert.is_false(vim.wo[winid].number)
-      assert.is_false(vim.wo[winid].wrap)
-      assert.equals("no", vim.wo[winid].signcolumn)
       assert.is_true(vim.wo[winid].winfixbuf)
     end
     assert.equals(" " .. vim.fn.fnamemodify(root .. "/", ":~"), winbar(view.panes.parent))
-    assert.equals(" sub/", winbar(view.panes.preview))
+    assert.equals(" a.txt", winbar(view.panes.preview))
   end)
 
   it("escapes % in titles", function()

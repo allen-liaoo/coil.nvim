@@ -8,8 +8,9 @@ gets one dimmed line saying why. File details are oil's columns' job.
 
 - **Newest preview wins.** Each window has a generation counter bumped by every `show`/`clear`;
   asynchronous work (thumbnails, downloads) checks it before touching the window.
-- **Preview buffers are scratch and wiped when replaced.** They work in `winfixbuf` windows and
-  never move focus, background tabs included (see [Neovim](neovim.md)).
+- **Preview buffers are scratch and wiped when replaced**, entered or not (see
+  [Entering the preview](#entering-the-preview)). They work in `winfixbuf` windows and never move
+  focus, background tabs included (see [Neovim](neovim.md)).
 - **Classification never runs external tools** (no `file(1)`): stat, extension, size, then a NUL
   byte in the first `sniff_bytes`. Fifos, sockets and devices are never opened (reading a fifo
   can hang). Extensions decide media kinds whatever the size, so a large video still gets a frame.
@@ -17,6 +18,25 @@ gets one dimmed line saying why. File details are oil's columns' job.
   Highlighting comes from Tree-sitter when a parser exists, otherwise the filetype's regex syntax
   file (which covers nearly every language; Neovim ships few Tree-sitter parsers, and the
   standalone build dropped nvim-treesitter's grammars to save 40 MB).
+
+## Entering the preview
+
+The preview stays coil's scratch buffer when the pane is entered: read-only, highlighted without
+`FileType`, coil's keys in it, and the pane's `winfixbuf` on, so nothing else lands there.
+
+- **The rest of the file:** while browsing, a text preview has only the first `max_lines` lines.
+  Entering the pane (`WinEnter` in `view/keys.lua`) calls `preview.read_all`, which appends the
+  rest, at most `max_bytes` (classification checked the size). Lines are only appended, so the
+  cursor stays.
+- **Opening at the line looked at:** oil's open keys in the pane (`<CR>`, its split and tab keys)
+  open the entry as they do in the middle pane (the editing tab, or another program per
+  `open_external` and `edit_here`). When the preview is the file's own text
+  (`preview.shows_text`), the cursor goes to the preview's position.
+- **Not the file's own buffer.** oil's preview turns into the file's buffer once entered (`:edit`
+  in it), and the window is then the user's. coil's pane stays coil's, so the file's buffer would
+  have to live by the pane's rules: jumps from it redirected out, plugins that split or map keys
+  in it (zip.vim and tar.vim open entries with `:new`, and their `<LeftMouse>` mapping acts on
+  whatever window a click lands in), buffers to track and wipe, changes to keep across refreshes.
 
 ## Pictures
 
