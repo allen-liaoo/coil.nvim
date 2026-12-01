@@ -258,6 +258,12 @@ preview = {
     -- Decoded text, highlighted like the file inside (notes.md.gz as markdown). After tar.gz,
     -- which ends in .gz too: the first previewer that matches is used.
     { type = "text", exts = { "gz" }, action = { "gzip", "-dc", "{src}" } },
+    -- A picture, from a thumbnail the command writes (drawn by image.nvim)
+    {
+      type = "thumbnail",
+      exts = { "epub" },
+      action = { "gnome-epub-thumbnailer", "-s", "{w}", "{src}", "{out}" },
+    },
     -- No preview for the files `match` picks
     { type = "none", match = function(_, name) return vim.startswith(name, ".env") end },
   },
@@ -269,6 +275,9 @@ preview = {
     `sniff_bytes`, at most `max_bytes`); entering the preview pane reads all of it. With
     `action`, the text it gives, highlighted like the file without the extension `exts` matched.
   - `"output"`: the output of `action`, as it is.
+  - `"thumbnail"`: a picture, drawn by image.nvim (see [Requirements](#requirements)) from a PNG
+    thumbnail that `action` makes in the background and coil keeps in its cache. Without
+    `action`, image.nvim gets the file itself, which it converts and scales while Neovim waits.
   - `"none"`: no preview, which turns off coil's own previewer for the same files.
 - `exts`: extensions without the first dot, in any case. They can have dots of their own
   (`"tar.gz"`). Left out, the previewer is for any file.
@@ -277,6 +286,9 @@ preview = {
 - `action`: a command, with `{src}` replaced by the file's path. Its output is read up to
   `max_lines` lines, and then it is stopped. Or a Lua function `function(src, cb)` that calls
   `cb(lines)`, or `cb(nil, err)` when it fails.
+  - For `thumbnail`: a command that writes a PNG to `{out}`, fitting `{w}` x `{h}` pixels
+    (`thumbnail_size`). Or a Lua function `function(src, out, w, h, cb)` that calls `cb(file)`
+    with the PNG it wrote (`out`, or another file it moves there), or `cb(nil, err)`.
 - `requires`: the programs it needs (default: the command's). A previewer whose programs aren't
   installed is passed over, so the next one for the same files can take its place; when none can,
   the preview says what to install.
@@ -286,9 +298,9 @@ preview = {
 Once a previewer with `exts` or `match` has matched a file, previewers for any file are passed
 over: a PDF whose thumbnail tool is missing says what to install instead of showing its text.
 
-coil's own previewers come after yours: pictures of images, videos and PDFs (see
-[Requirements](#requirements)), no preview for audio files and archives, and the text of any
-other file that is text.
+coil's own previewers come after yours: pictures of images (thumbnails by ImageMagick, or the
+image itself without it), videos (a frame, by ffmpeg) and PDFs (the first page, by `pdftoppm`),
+no preview for audio files and archives, and the text of any other file that is text.
 
 ## Nix
 

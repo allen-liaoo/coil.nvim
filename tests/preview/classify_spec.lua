@@ -128,8 +128,8 @@ describe("preview.classify", function()
     assert.same({ "output", "Install lister-a" }, { kind, info.reason })
 
     -- The text previewer is for any file, so a PDF's text isn't shown instead of its picture
-    kind, info = classify_name("doc.pdf", {}, without({ "pdf" }))
-    assert.same({ "thumbnail", "Install pdf" }, { kind, info.reason })
+    kind, info = classify_name("doc.pdf", {}, without({ "pdftoppm" }))
+    assert.same({ "thumbnail", "Install pdftoppm" }, { kind, info.reason })
   end)
 
   it("reports missing files as unreadable", function()

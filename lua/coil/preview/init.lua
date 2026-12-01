@@ -130,14 +130,6 @@ local function place(winid, gen, bufnr)
   end
 end
 
--- What each thumbnail maker's picture shows
----@type table<coil.ThumbnailKind, string>
-local pictures = {
-  image = "the image",
-  video = "a frame from the video",
-  pdf = "the first page",
-}
-
 ---@param size integer
 ---@return string
 local function format_size(size)
@@ -158,18 +150,12 @@ end
 ---@return nil|string
 local function blocked(previewer, opts)
   if previewer.type == "thumbnail" then
-    -- Drawn by image.nvim, from a thumbnail (images can do without: image.nvim scales the original)
-    local kind = previewers.thumbnailer(previewer)
-    if not kind then
-      return "No preview: unknown thumbnail maker " .. vim.inspect(previewer.action)
-    elseif not opts.images then
+    -- Drawn by image.nvim
+    if not opts.images then
       return "Image previews are off"
     elseif not image.available() then
-      return "Set up image.nvim to see " .. pictures[kind]
-    elseif kind ~= "image" and not thumbnail.available(kind) then
-      return string.format("Install %s to see %s", thumbnail.tool_name(kind), pictures[kind])
+      return "Set up image.nvim to see a picture of this file"
     end
-    return nil
   end
   local program = previewers.missing(previewer)
   if program then
@@ -213,24 +199,24 @@ local function message_for(kind, info, opts)
   return string.format("No preview for %s files", kind)
 end
 
----Draw a picture of an image, video or PDF once the cursor has rested on it. The picture is a
----thumbnail made in the background (see thumbnail.lua): the image itself, a frame of the video,
----the PDF's first page. For images without ImageMagick, image.nvim gets the original, which it
----converts and scales while Neovim waits.
+---Draw a picture of a file once the cursor has rested on it: a thumbnail its previewer's action
+---makes in the background (see thumbnail.lua), such as a video's frame or a PDF's first page.
+---Without an action, image.nvim gets the file itself, which it converts and scales while Neovim
+---waits.
 ---@param winid integer
 ---@param gen integer
 ---@param target coil.PreviewTarget
----@param kind coil.ThumbnailKind
+---@param previewer coil.Previewer
 ---@param info coil.ClassifyInfo
 ---@param opts coil.PreviewOpts
-local function show_picture(winid, gen, target, kind, info, opts)
+local function show_picture(winid, gen, target, previewer, info, opts)
   local path, stat = assert(target.path), assert(info.stat)
   -- The picture fills the window below the buffer's only line, which says what is happening
   -- until the picture is drawn: during image_delay_ms, while the thumbnail is made, and while
   -- image.nvim scales an original
   local bufnr = buffer.scratch({ "" })
   buffer.set_status(bufnr, "Loading thumbnail...")
-  local use_thumbnail = thumbnail.available(kind)
+  local thumbnailer = thumbnail.thumbnailer(previewer)
   place(winid, gen, bufnr)
 
   local function current()
@@ -246,7 +232,7 @@ local function show_picture(winid, gen, target, kind, info, opts)
   vim.defer_fn(function()
     if not current() then
       return
-    elseif not use_thumbnail then
+    elseif not thumbnailer then
       return draw(path)
     end
     -- Made at the size image.nvim will draw it, so it doesn't scale it while Neovim waits
@@ -257,7 +243,7 @@ local function show_picture(winid, gen, target, kind, info, opts)
       elseif current() then
         buffer.set_status(bufnr, "No preview: " .. (err or "unknown error"))
       end
-    end, fit)
+    end, fit, thumbnailer)
   end, opts.image_delay_ms)
 end
 
@@ -325,8 +311,7 @@ local function show_file(winid, gen, target, opts)
   elseif kind == "text" or kind == "output" then
     return show_output(winid, gen, target, kind, info, opts)
   elseif kind == "thumbnail" then
-    local thumbnailer = assert(previewers.thumbnailer(previewer))
-    return show_picture(winid, gen, target, thumbnailer, info, opts)
+    return show_picture(winid, gen, target, previewer, info, opts)
   end
   place(winid, gen, buffer.message({ message_for(kind, info, opts) }))
 end
@@ -509,10 +494,10 @@ M.prefetch = function(winid, targets)
         end)
         local thumbnailer = kind == "thumbnail"
           and not info.reason
-          and previewers.thumbnailer(assert(info.previewer))
-        local stat = thumbnailer and thumbnail.available(thumbnailer) and uv.fs_stat(target.path)
+          and thumbnail.thumbnailer(assert(info.previewer))
+        local stat = thumbnailer and uv.fs_stat(target.path)
         if stat and stat.type == "file" then
-          table.insert(files, { path = target.path, stat = stat })
+          table.insert(files, { path = target.path, stat = stat, thumbnailer = thumbnailer })
         end
       end
     end

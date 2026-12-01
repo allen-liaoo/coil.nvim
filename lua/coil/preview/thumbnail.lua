@@ -1,6 +1,7 @@
--- Thumbnails for image previews: a small PNG made in the background with ImageMagick and kept on
--- disk, so image.nvim only has to fit it to the window. image.nvim on its own converts every
--- image to a full-size PNG while Neovim waits, which takes seconds for a large photo.
+-- Thumbnails for picture previews: a small PNG made in the background by a `thumbnail`
+-- previewer's action (coil's own: ImageMagick, ffmpeg, pdftoppm) and kept on disk, so image.nvim
+-- only has to fit it to the window. image.nvim on its own converts every image to a full-size PNG
+-- while Neovim waits, which takes seconds for a large photo.
 local uv = vim.uv or vim.loop
 local M = {}
 
@@ -46,61 +47,41 @@ local function magick()
   end
 end
 
----@alias coil.ThumbnailKind "image"|"video"|"pdf"
+---Makes a thumbnail of `src` that fits `w` x `h`, written to `out` (a path ending in .png). Calls
+---back with the file it wrote, or an error.
+---@alias coil.ThumbnailMaker fun(src: string, out: string, w: integer, h: integer, cb: fun(file?: string, err?: string))
 
----What makes each kind's thumbnails, as named to the user when it's missing
----@type table<coil.ThumbnailKind, string>
-local tool_names = {
-  image = "ImageMagick (magick or convert)",
-  video = "ffmpeg (ffmpeg and ffprobe)",
-  pdf = "poppler (pdftoppm)",
-}
+---A thumbnail previewer's action, ready to run
+---@class (exact) coil.Thumbnailer
+---@field make coil.ThumbnailMaker
+---@field key string Changes when the action does, so its thumbnails are made again
 
----@param kind coil.ThumbnailKind
----@return boolean
-local function has_tools(kind)
-  if kind == "video" then
-    return vim.fn.executable("ffmpeg") == 1 and vim.fn.executable("ffprobe") == 1
-  elseif kind == "pdf" then
-    return vim.fn.executable("pdftoppm") == 1
-  end
-  return magick() ~= nil
-end
-
----Whether thumbnails of `kind` can be made (the tools are installed)
----@param kind? coil.ThumbnailKind Default "image"
----@return boolean
-M.available = function(kind)
-  return has_tools(kind or "image")
-end
-
----The tool to install for thumbnails of `kind`, as shown to the user
----@param kind coil.ThumbnailKind
----@return string
-M.tool_name = function(kind)
-  return tool_names[kind]
-end
-
----Which kind of thumbnail a file gets, from the extension coil's previewers match
+---What makes thumbnails of `path` when no previewer is given: coil's own previewer for it
 ---@param path string
----@return coil.ThumbnailKind
-M.kind_of = function(path)
+---@return nil|coil.Thumbnailer
+local function default_thumbnailer(path)
   local previewers = require("coil.preview.previewers")
   local name = vim.fs.basename(path)
   for _, previewer in ipairs(previewers.builtin) do
-    local kind = previewers.thumbnailer(previewer)
-    if kind and previewers.matches(previewer, path, name) then
-      return kind
+    if
+      previewer.type == "thumbnail"
+      and previewer.action
+      and previewers.matches(previewer, path, name)
+      and not previewers.missing(previewer)
+    then
+      return M.thumbnailer(previewer)
     end
   end
-  return "image"
 end
----Where the thumbnail of a file at this size, length and modification time lives. A changed file
----gets a new name, so a stale thumbnail is never shown.
+
+---Where the thumbnail of a file at this size, length and modification time lives, made by
+---`thumbnailer`. A changed file gets a new name, so a stale thumbnail is never shown.
 ---@param path string
 ---@param stat uv.fs_stat.result
+---@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
 ---@return string
-M.path_for = function(path, stat)
+M.path_for = function(path, stat, thumbnailer)
+  thumbnailer = thumbnailer or default_thumbnailer(path)
   local key = table.concat({
     path,
     stat.size,
@@ -108,6 +89,7 @@ M.path_for = function(path, stat)
     stat.mtime.nsec,
     config.size[1],
     config.size[2],
+    thumbnailer and thumbnailer.key or "",
   }, "|")
   return string.format("%s/%s.png", config.dir, vim.fn.sha256(key))
 end
@@ -119,7 +101,7 @@ end
 
 ---@class (exact) coil.ThumbnailJob
 ---@field src string
----@field kind coil.ThumbnailKind
+---@field thumbnailer? coil.Thumbnailer
 ---@field out string
 ---@field callbacks coil.ThumbnailCallback[]
 ---@field prefetch boolean Nobody is waiting for it
@@ -285,12 +267,10 @@ local function first_error_line(result)
   return msg ~= "" and msg or "failed"
 end
 
----Makes a thumbnail of `src` that fits `w` x `h`, written to (or starting with) `tmp`. Calls
----back with the file it wrote, or an error.
----@alias coil.ThumbnailMaker fun(src: string, tmp: string, w: integer, h: integer, cb: fun(file?: string, err?: string))
-
----@type table<coil.ThumbnailKind, coil.ThumbnailMaker>
-local makers = {
+---coil's own thumbnail makers, which its previewers use
+---@type table<string, coil.ThumbnailMaker>
+M.makers = {
+  -- With ImageMagick (`magick`, or `convert` for version 6)
   image = function(src, tmp, w, h, cb)
     local input
     if src:lower():match("%.jpe?g$") then
@@ -367,6 +347,8 @@ local makers = {
 
   -- The first page, `w` pixels wide
   pdf = function(src, tmp, w, _, cb)
+    -- pdftoppm adds the extension
+    local base = tmp:gsub("%.png$", "")
     spawn({
       "pdftoppm",
       "-png",
@@ -380,25 +362,64 @@ local makers = {
       "-scale-to-y",
       "-1",
       src,
-      -- pdftoppm adds the extension
-      tmp,
+      base,
     }, function(result)
       if result.code == 0 then
-        cb(tmp .. ".png")
+        cb(tmp)
       else
-        uv.fs_unlink(tmp .. ".png")
+        uv.fs_unlink(tmp)
         cb(nil, first_error_line(result))
       end
     end)
   end,
 }
 
+---A name for a Lua function that is the same in every Neovim: where it is defined, which changes
+---when its code moves. (Not its bytecode: LuaJIT patches that as it compiles hot code.)
+---@param fn function
+---@return string
+local function function_key(fn)
+  local info = debug.getinfo(fn, "S")
+  return string.format("%s:%d-%d", info.source, info.linedefined, info.lastlinedefined)
+end
+
+---The thumbnail maker a `thumbnail` previewer's action describes: a command, with `{src}`,
+---`{out}`, `{w}` and `{h}` filled in, or a Lua function. Nil without an action (the file itself
+---is drawn).
+---@param previewer coil.Previewer
+---@return nil|coil.Thumbnailer
+M.thumbnailer = function(previewer)
+  local action = previewer.action
+  if type(action) == "table" then
+    ---@cast action string[]
+    return {
+      key = table.concat(action, "\0"),
+      make = function(src, out, w, h, cb)
+        local expand = require("coil.preview.previewers").expand
+        spawn(expand(action, { src = src, out = out, w = w, h = h }), function(result)
+          if result.code == 0 and uv.fs_stat(out) then
+            cb(out)
+          else
+            cb(nil, result.code == 0 and "no thumbnail written" or first_error_line(result))
+          end
+        end)
+      end,
+    }
+  elseif vim.is_callable(action) then
+    return {
+      key = function_key(action --[[@as function]]),
+      make = action --[[@as coil.ThumbnailMaker]],
+    }
+  end
+end
+
 ---@param job coil.ThumbnailJob
 local function run(job)
-  if not has_tools(job.kind) then
+  local thumbnailer = job.thumbnailer
+  if not thumbnailer then
     jobs[job.out] = nil
     for _, cb in ipairs(job.callbacks) do
-      cb(nil, tool_names[job.kind] .. " is not installed")
+      cb(nil, "nothing makes thumbnails of this file")
     end
     return
   end
@@ -406,19 +427,40 @@ local function run(job)
   vim.fn.mkdir(config.dir, "p")
   -- Written under a temporary name and renamed when complete, so a half-written thumbnail is
   -- never drawn (by this Neovim or another one sharing the cache)
-  local tmp = string.format("%s.%d.tmp", job.out, uv.os_getpid())
-  makers[job.kind](job.src, tmp, config.size[1], config.size[2], function(file, err)
-    if file and uv.fs_rename(file, job.out) then
-      account(job.out)
-      finish(job, job.out)
-    else
-      if file then
-        uv.fs_unlink(file)
+  local tmp = string.format("%s.%d.tmp.png", job.out:gsub("%.png$", ""), uv.os_getpid())
+  local called = false
+  local ok, err = pcall(
+    thumbnailer.make,
+    job.src,
+    tmp,
+    config.size[1],
+    config.size[2],
+    function(file, make_err)
+      if called then
+        return
       end
-      uv.fs_unlink(tmp)
-      finish(job, nil, err or "failed")
+      called = true
+      vim.schedule(function()
+        if file and uv.fs_rename(file, job.out) then
+          account(job.out)
+          finish(job, job.out)
+        else
+          if file then
+            uv.fs_unlink(file)
+          end
+          uv.fs_unlink(tmp)
+          finish(job, nil, make_err or "failed")
+        end
+      end)
     end
-  end)
+  )
+  if not ok and not called then
+    called = true
+    vim.schedule(function()
+      uv.fs_unlink(tmp)
+      finish(job, nil, tostring(err))
+    end)
+  end
 end
 
 start_next = function()
@@ -524,21 +566,24 @@ end
 ---The thumbnail of `path`, if it has already been made
 ---@param path string
 ---@param stat uv.fs_stat.result
+---@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
 ---@return nil|string
-M.cached = function(path, stat)
-  local out = M.path_for(path, stat)
+M.cached = function(path, stat, thumbnailer)
+  local out = M.path_for(path, stat, thumbnailer)
   if exists(out) then
     return out
   end
 end
 
 ---Get the thumbnail of `path`, making it if needed. This one goes ahead of anything waiting.
----`cb` runs straight away on a cache hit, otherwise once ImageMagick is done.
+---`cb` runs straight away on a cache hit, otherwise once the thumbnail is made.
 ---@param path string
 ---@param stat uv.fs_stat.result
 ---@param cb coil.ThumbnailCallback
 ---@param fit? coil.ThumbnailFit Call back with a copy at this size instead (see fit_thumb)
-M.get = function(path, stat, cb, fit)
+---@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
+M.get = function(path, stat, cb, fit, thumbnailer)
+  thumbnailer = thumbnailer or default_thumbnailer(path)
   if fit then
     local want = cb
     cb = function(thumb, err)
@@ -549,7 +594,7 @@ M.get = function(path, stat, cb, fit)
       end
     end
   end
-  local out = M.path_for(path, stat)
+  local out = M.path_for(path, stat, thumbnailer)
   if exists(out) then
     touch(out)
     return cb(out)
@@ -567,7 +612,7 @@ M.get = function(path, stat, cb, fit)
       end
     end
   else
-    job = { src = path, kind = M.kind_of(path), out = out, callbacks = { cb }, prefetch = false }
+    job = { src = path, thumbnailer = thumbnailer, out = out, callbacks = { cb }, prefetch = false }
     jobs[out] = job
     table.insert(queue, 1, job)
   end
@@ -576,7 +621,7 @@ end
 
 ---Make thumbnails in the background, in this order, before anyone asks for them. Replaces the
 ---previous prefetch's files that haven't started yet; ones already being made are finished.
----@param files {path: string, stat: uv.fs_stat.result}[]
+---@param files {path: string, stat: uv.fs_stat.result, thumbnailer?: coil.Thumbnailer}[] Default thumbnailer: coil's own for the file
 ---@param fit? coil.ThumbnailFit Also make copies at this size (see fit_thumb)
 M.prefetch = function(files, fit)
   queue = vim.tbl_filter(function(job)
@@ -587,7 +632,8 @@ M.prefetch = function(files, fit)
     return true
   end, queue)
   for _, file in ipairs(files) do
-    local out = M.path_for(file.path, file.stat)
+    local thumbnailer = file.thumbnailer or default_thumbnailer(file.path)
+    local out = M.path_for(file.path, file.stat, thumbnailer)
     if exists(out) then
       if fit then
         fit_thumb(out, fit, function() end)
@@ -595,7 +641,7 @@ M.prefetch = function(files, fit)
     elseif not jobs[out] then
       local job = {
         src = file.path,
-        kind = M.kind_of(file.path),
+        thumbnailer = thumbnailer,
         out = out,
         callbacks = {},
         prefetch = true,

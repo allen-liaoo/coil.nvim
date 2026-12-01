@@ -29,18 +29,81 @@ local function check_images()
     )
   end
   vim.health.ok("image.nvim is set up")
-  local thumbnail = require("coil.preview.thumbnail")
-  local missing = {
-    image = "images are scaled from the original files while Neovim waits",
-    video = "videos show their details instead",
-    pdf = "PDFs show their details instead",
-  }
-  for _, kind in ipairs({ "image", "video", "pdf" }) do
-    if thumbnail.available(kind) then
-      vim.health.ok(thumbnail.tool_name(kind) .. " is installed")
+end
+
+---What a previewer shows, for which files: "thumbnail previews of .png, .jpg and 3 more"
+---@param previewer coil.Previewer
+---@return string
+local function describe(previewer)
+  local files
+  if previewer.exts then
+    local shown = vim.tbl_map(function(ext)
+      return "." .. ext
+    end, vim.list_slice(previewer.exts, 1, 3))
+    files = table.concat(shown, ", ")
+    if #previewer.exts > 3 then
+      files = string.format("%s and %d more", files, #previewer.exts - 3)
+    end
+  elseif previewer.match then
+    files = "the files its match function picks"
+  else
+    files = "any file"
+  end
+  return string.format("%s previews of %s", previewer.type, files)
+end
+
+---Whether another previewer in `list` that can run shows something for every extension
+---`previewer` handles
+---@param list coil.Previewer[]
+---@param previewer coil.Previewer
+---@return boolean
+local function covered(list, previewer)
+  local previewers = require("coil.preview.previewers")
+  if not previewer.exts then
+    return false
+  end
+  for _, other in ipairs(list) do
+    if
+      other ~= previewer
+      and other.type ~= "none"
+      and other.exts
+      and not previewers.missing(other)
+    then
+      local all = true
+      for _, ext in ipairs(previewer.exts) do
+        all = all and vim.tbl_contains(other.exts, ext)
+      end
+      if all then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function check_previewers()
+  vim.health.start("coil: previewers")
+  local previewers = require("coil.preview.previewers")
+  -- The user's, then coil's, as the preview tries them
+  local list = previewers.all(require("coil.config").get().preview.previewers or {})
+  for _, previewer in ipairs(list) do
+    local programs = previewers.programs(previewer)
+    local missing = previewers.missing(previewer)
+    if #programs == 0 then
+      -- Nothing to check
+    elseif not missing then
+      vim.health.ok(string.format("%s, for %s", table.concat(programs, ", "), describe(previewer)))
+    elseif covered(list, previewer) then
+      vim.health.info(
+        string.format(
+          "%s isn't installed; another previewer makes %s",
+          missing,
+          describe(previewer)
+        )
+      )
     else
       vim.health.warn(
-        string.format("%s isn't installed: %s", thumbnail.tool_name(kind), missing[kind])
+        string.format("%s isn't installed, so there are no %s", missing, describe(previewer))
       )
     end
   end
@@ -107,6 +170,7 @@ end
 M.check = function()
   check_requirements()
   check_images()
+  check_previewers()
   check_command()
 end
 

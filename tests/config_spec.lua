@@ -60,6 +60,10 @@ describe("config", function()
         match = "previewers[1].action must be a command (list of strings), a function or nil",
       },
       {
+        opts = { preview = { previewers = { { type = "thumbnail", action = "magick" } } } },
+        match = "previewers[1].action must be a command (list of strings), a function or nil",
+      },
+      {
         opts = { preview = { previewers = { { type = "text", match = "Makefile" } } } },
         match = "previewers[1].match must be a function",
       },

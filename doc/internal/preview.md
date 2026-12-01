@@ -125,7 +125,9 @@ whatever image.nvim the user's nixvim has.
 
 image.nvim on its own converts any non-PNG to a full-size PNG while Neovim waits (about 13 s,
 frozen, for a 4000×3000 JPEG), then scales it, again while Neovim waits. So
-`preview/thumbnail.lua` makes a small PNG in the background with ImageMagick and draws that.
+`preview/thumbnail.lua` makes a small PNG in the background and draws that. What makes it is a
+`thumbnail` previewer's action (a command or a Lua function, see [Previewers](#previewers));
+coil's own are the makers below, `thumbnail.makers`, used by its built-in previewers.
 Measured on that JPEG: first view after 1.7 s, revisits 0.16 s (mostly `image_delay_ms`), Neovim
 never stalled more than 34 ms.
 
@@ -145,10 +147,16 @@ never stalled more than 34 ms.
 - **Video:** `ffprobe` for the duration, then one `ffmpeg` frame 10% in (seeking before `-i`; 0.12 s
   for both on a 20 s 1080p clip), which skips black intros. ffmpeg only, not ffmpegthumbnailer:
   anyone with video tools has ffmpeg. **PDF:** `pdftoppm`, first page 600 px wide (0.03 s). A
-  missing tool is named on the preview line, only when image.nvim is set up.
-- **Cache:** `stdpath("cache")/coil/thumbnails/<sha256 of path, size, mtime, thumbnail size>.png`,
-  so a changed file gets a new name and stale thumbnails are never shown. Written to
-  `<name>.png.<pid>.tmp` (pdftoppm: `….tmp.png`) and renamed, because several Neovims share the cache. At most two jobs; the
+  missing tool is named on the preview line, only when image.nvim is set up. Images have three
+  previewers: `magick`, `convert` (ImageMagick 6), then one without an action, which draws the
+  original.
+- **Cache:** `stdpath("cache")/coil/thumbnails/<sha256 of path, size, mtime, thumbnail size,
+  action>.png`, so a changed file or action gets a new name and stale thumbnails are never shown.
+  A command is named by its words; a Lua function by where it is defined (source and lines),
+  which is the same in every Neovim. Not its bytecode: LuaJIT patches that as it compiles hot
+  code, and `string.dump` then gave a different name once many thumbnails had been made.
+  Written to `<name>.<pid>.tmp.png` (a `.png` name, for tools that pick the format from it) and
+  renamed, because several Neovims share the cache. At most two jobs; the
   requested file jumps the queue, and a new prefetch drops the previous prefetch's unstarted files.
 - **Size limit:** least recently used first, tracked by resetting the file's mtime when drawn
   (atime is useless under `noatime`/`relatime`). Cleanup lists the folder each time it runs, so

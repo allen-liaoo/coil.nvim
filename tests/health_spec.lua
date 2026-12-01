@@ -78,6 +78,48 @@ describe(":checkhealth coil", function()
     coil.setup()
   end)
 
+  it("checks every previewer's programs, the user's and coil's alike", function()
+    local coil = require("coil")
+    h.write(dir .. "/unzip", { "#!/bin/sh" })
+    vim.fn.setfperm(dir .. "/unzip", "rwxr-xr-x")
+    set_path(dir)
+    coil.setup({
+      preview = {
+        previewers = {
+          { type = "output", exts = { "zip" }, action = { "unzip", "-Z1", "{src}" } },
+          { type = "output", exts = { "7z" }, action = { "7zz", "l", "{src}" } },
+          { type = "text", action = function() end, requires = { "unzip" } },
+        },
+      },
+    })
+    local report = check()
+    coil.setup()
+    local section = {}
+    for i, line in ipairs(report) do
+      if line == "start: coil: previewers" then
+        for j = i + 1, #report do
+          if vim.startswith(report[j], "start:") then
+            break
+          end
+          table.insert(section, report[j])
+        end
+      end
+    end
+    assert.same({
+      "ok: unzip, for output previews of .zip",
+      "warn: 7zz isn't installed, so there are no output previews of .7z",
+      "ok: unzip, for text previews of any file",
+      -- Images without ImageMagick: drawn from the original
+      "info: magick isn't installed; another previewer makes thumbnail previews of .png, .jpg, "
+        .. ".jpeg and 9 more",
+      "info: convert isn't installed; another previewer makes thumbnail previews of .png, .jpg, "
+        .. ".jpeg and 9 more",
+      "warn: ffmpeg isn't installed, so there are no thumbnail previews of .mp4, .mkv, .webm and 5 "
+        .. "more",
+      "warn: pdftoppm isn't installed, so there are no thumbnail previews of .pdf",
+    }, section)
+  end)
+
   it("says how to get a `coil` command", function()
     set_path(dir)
     assert.same({

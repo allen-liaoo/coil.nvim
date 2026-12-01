@@ -305,28 +305,79 @@ describe("thumbnails", function()
     assert.same({}, vim.fn.readdir(cache))
   end)
 
-  it("knows which tools each kind needs", function()
-    assert.equals("image", thumbnail.kind_of("/a/b.png"))
-    assert.equals("video", thumbnail.kind_of("/a/b.MKV"))
-    assert.equals("pdf", thumbnail.kind_of("/a/b.pdf"))
-    assert.is_true(thumbnail.available("video"))
-    assert.is_true(thumbnail.available("pdf"))
-    local path = vim.env.PATH
-    vim.env.PATH = ""
-    local video_ok, pdf_ok = thumbnail.available("video"), thumbnail.available("pdf")
-    vim.env.PATH = path
-    assert.is_false(video_ok)
-    assert.is_false(pdf_ok)
-    assert.equals("poppler (pdftoppm)", thumbnail.tool_name("pdf"))
+  ---Get a thumbnail made by `previewer`'s action and wait for it
+  ---@param path string
+  ---@param previewer table
+  ---@return string|nil thumb
+  ---@return string|nil err
+  local function get_with(path, previewer)
+    previewer.type = "thumbnail"
+    local done, thumb, err = false, nil, nil
+    thumbnail.get(path, assert(uv.fs_stat(path)), function(t, e)
+      done, thumb, err = true, t, e
+    end, nil, thumbnail.thumbnailer(previewer))
+    assert.is_true(h.wait(function()
+      return done
+    end, 10000))
+    return thumb, err
+  end
+
+  it("runs a previewer's command with {src}, {out}, {w} and {h}", function()
+    local path = image("big.png", "1200x1800")
+    local thumb = assert(get_with(path, {
+      action = { "magick", "{src}", "-resize", "{w}x{h}", "-negate", "png:{out}" },
+    }))
+    assert.equals("600x900", dimensions(thumb))
+    -- Another action makes another thumbnail of the same file
+    assert.are_not.equal(thumb, get(path))
+    assert.equals(
+      thumb,
+      thumbnail.cached(
+        path,
+        assert(uv.fs_stat(path)),
+        thumbnail.thumbnailer({
+          type = "thumbnail",
+          action = { "magick", "{src}", "-resize", "{w}x{h}", "-negate", "png:{out}" },
+        })
+      )
+    )
   end)
 
-  it("knows when ImageMagick isn't installed", function()
-    assert.is_true(thumbnail.available())
-    local path = vim.env.PATH
-    vim.env.PATH = ""
-    local ok, available = pcall(thumbnail.available)
-    vim.env.PATH = path
-    assert.is_true(ok)
-    assert.is_false(available)
+  it("reports a command that fails or writes nothing, leaving nothing behind", function()
+    local path = image("a.png", "10x10")
+    local thumb, err = get_with(path, { action = { "sh", "-c", "echo nope >&2; exit 1" } })
+    assert.same({ nil, "nope" }, { thumb, err })
+    thumb, err = get_with(path, { action = { "true" } })
+    assert.same({ nil, "no thumbnail written" }, { thumb, err })
+    assert.same({}, vim.fn.readdir(cache))
+  end)
+
+  it("runs a previewer's Lua function", function()
+    local path = image("a.png", "10x10")
+    local args
+    local thumb = assert(get_with(path, {
+      action = function(src, out, w, h, cb)
+        args = { src, w, h }
+        vim.fn.system({ "magick", src, "png:" .. out })
+        cb(out)
+      end,
+    }))
+    assert.same({ path, 600, 900 }, args)
+    assert.equals("10x10", dimensions(thumb))
+    local _, err = get_with(image("b.png", "10x10"), {
+      action = function()
+        error("broken", 0)
+      end,
+    })
+    assert.equals("broken", err)
+  end)
+
+  it("names Lua functions the same way each time, and different functions differently", function()
+    local a = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.video })
+    local b = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.video })
+    local c = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.pdf })
+    assert.equals(assert(a).key, assert(b).key)
+    assert.are_not.equal(a.key, assert(c).key)
+    assert.is_nil(thumbnail.thumbnailer({ type = "thumbnail" }))
   end)
 end)
