@@ -157,7 +157,7 @@ M.preview = function(view, force)
   elseif target then
     set_winbar(winid, target.is_dir and (target.name .. "/") or target.name)
     side.release(winid)
-    preview.show(winid, target, { list_dir = bridge.list_dir, fetch = bridge.fetcher(target.url) })
+    preview.show(winid, target, { fetch = bridge.fetcher(target.url) })
     preview.prefetch(winid, bridge.targets_near(view.panes.current, preview.prefetch_distance()))
   else
     set_winbar(winid, "")

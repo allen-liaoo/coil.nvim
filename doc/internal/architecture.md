@@ -5,8 +5,8 @@
 - `view/` is the column view: a dedicated tab per view, with three split windows. Several views
   can be open, one per tab. `view/state.lua` keys them by tabpage and remembers the one used last
   (updated on `TabEnter`), which `:Coil` and `:CoilClose` fall back to when run outside a view.
-- `preview/` previews a target in any window. The view's preview pane and `:CoilPreview`
-  (`split_preview.lua`) both use it.
+- `preview/` previews a file in any window; the view's preview pane uses it for everything but
+  directories.
 - `oil_bridge.lua` is the only door to oil. `startup.lua` and `editor.lua` serve standalone mode
   (see [Standalone](standalone.md)).
 
@@ -48,8 +48,7 @@ editable column (permissions, for example).
 
 The parent pane and directory previews show oil's own buffer for the directory, so oil's
 hidden-file rules, sort, highlights, `watch_for_changes` redraws and extensions such as
-oil-git-status apply there too, and `g.` changes all three panes at once. (They used to be plain
-name lists built from oil's adapter; `:CoilPreview` still uses those.)
+oil-git-status apply there too, and `g.` changes all three panes at once.
 
 Constraints that come from sharing buffers:
 
@@ -69,9 +68,9 @@ Constraints that come from sharing buffers:
 - **A directory shown again is listed again** (`refresh_dir`), since oil shows a hidden buffer's
   listing from when it was last loaded. Not when it has unsaved edits.
 
-Visible differences from the old name lists: a hidden current directory has no selection while
-hidden files are hidden (it isn't in the buffer), oil lists `../` when hidden files are shown,
-and an empty directory's preview is blank.
+So a hidden current directory has no selection in the parent pane while hidden files are hidden
+(it isn't in the buffer), oil lists `../` when hidden files are shown, and an empty directory's
+preview is blank.
 
 ## Keys
 

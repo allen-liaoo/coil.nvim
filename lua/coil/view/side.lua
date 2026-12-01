@@ -150,7 +150,7 @@ M.show_dir = function(winid, url, selected)
   shown[winid] = { bufnr = bufnr, selected = selected }
   watch(bufnr)
   if was_ready then
-    -- Listed earlier: list it again, as the old name lists did every time (the redraw follows)
+    -- Listed earlier: oil would show the listing from then, so list it again (the redraw follows)
     bridge.refresh_dir(bufnr)
   end
   bridge.on_ready(bufnr, function()

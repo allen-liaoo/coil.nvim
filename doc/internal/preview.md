@@ -7,7 +7,7 @@ gets one dimmed line saying why. File details are oil's columns' job.
 ## Design rules
 
 - **Newest preview wins.** Each window has a generation counter bumped by every `show`/`clear`;
-  asynchronous work (listings, thumbnails, downloads) checks it before touching the window.
+  asynchronous work (thumbnails, downloads) checks it before touching the window.
 - **Preview buffers are scratch and wiped when replaced.** They work in `winfixbuf` windows and
   never move focus, background tabs included (see [Neovim](neovim.md)).
 - **Classification never runs external tools** (no `file(1)`): stat, extension, size, then a NUL

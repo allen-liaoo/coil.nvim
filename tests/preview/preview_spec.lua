@@ -93,52 +93,14 @@ describe("preview.show", function()
     assert.is_true(vim.wo[win].winfixbuf)
   end)
 
-  it("lists directories through the injected lister", function()
-    local function list_dir(_, cb)
-      cb(nil, {
-        { name = "sub", type = "directory", is_dir = true },
-        { name = "a.txt", type = "file", is_dir = false },
-      })
-    end
-    preview.show(win, { name = "d", url = "oil:///d/", is_dir = true }, { list_dir = list_dir })
-    assert.same({ "sub/", "a.txt" }, h.win_lines(win))
-  end)
-
-  it("drops directory results that arrive after a newer preview", function()
-    local pending
-    local function slow_list_dir(_, cb)
-      pending = cb
-    end
-    h.write(dir .. "/a.txt", { "newer" })
-    preview.show(
-      win,
-      { name = "d", url = "oil:///d/", is_dir = true },
-      { list_dir = slow_list_dir }
-    )
-    preview.show(win, target("a.txt"))
-    pending(nil, { { name = "stale", type = "file", is_dir = false } })
-    assert.same({ "newer" }, h.win_lines(win))
+  it("leaves directories to the caller", function()
+    vim.fn.mkdir(dir .. "/sub")
+    preview.show(win, { name = "sub", url = dir .. "/sub/", path = dir .. "/sub", is_dir = true })
+    assert.same({ "No preview for directories" }, h.win_lines(win))
   end)
 
   it("explains entries that are not saved yet", function()
     preview.show(win, { name = "new", url = "oil:///new", is_dir = false, unsaved = true })
     assert.equals("Not saved yet", h.win_lines(win)[1])
-  end)
-
-  it("greys out hidden entries in directory listings", function()
-    local function list_dir(_, cb)
-      cb(nil, {
-        { name = ".git", type = "directory", is_dir = true, is_hidden = true },
-        { name = "sub", type = "directory", is_dir = true },
-        { name = ".dot", type = "file", is_dir = false, is_hidden = true },
-        { name = "a.txt", type = "file", is_dir = false },
-      })
-    end
-    preview.show(win, { name = "d", url = "oil:///d/", is_dir = true }, { list_dir = list_dir })
-    assert.same({
-      [".git/"] = "CoilDirHidden",
-      ["sub/"] = "CoilDir",
-      [".dot"] = "CoilFileHidden",
-    }, h.line_highlights(win))
   end)
 end)

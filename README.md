@@ -137,7 +137,6 @@ To choose a file, open it. To choose a directory, open it during a visual select
 |---|---|
 | `:Coil [dir...]` | Open the column view on each directory, one tab each (default: the current buffer's directory) |
 | `:CoilClose` | Close the column view |
-| `:CoilPreview` | In a plain oil window, toggle a preview split that follows the cursor |
 | `:CoilClearCache` | Delete the cached image thumbnails |
 | `:CoilInstallCli [dir]` | Link the [`coil` command](#as-standalone-file-manager) into `~/.local/bin` (or `dir`) |
 
@@ -206,8 +205,6 @@ require("coil").setup({
     max_lines = 1000,
     -- Bytes read to tell binary from text
     sniff_bytes = 8192,
-    -- Wait this long (ms) before showing "Loading..." for a slow directory
-    loading_delay_ms = 100,
     -- Draw images (and video frames, PDF pages) with image.nvim when it is installed and set up
     images = true,
     -- Wait this long (ms) after the cursor stops on an image before working on it

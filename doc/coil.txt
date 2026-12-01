@@ -47,10 +47,6 @@ Optional tools:
                                                                   *:CoilClose*
 :CoilClose              Close the column view.
 
-                                                                *:CoilPreview*
-:CoilPreview            In a plain oil window, toggle a preview split that
-                        follows the cursor.
-
                                                              *:CoilClearCache*
 :CoilClearCache         Delete the cached image thumbnails.
 
@@ -154,9 +150,6 @@ The defaults: >lua
         max_lines = 1000,
         -- Bytes read to tell binary from text
         sniff_bytes = 8192,
-        -- Wait this long (ms) before showing "Loading..." for a slow
-        -- directory
-        loading_delay_ms = 100,
         -- Draw images (and video frames, PDF pages) with image.nvim when it
         -- is installed and set up
         images = true,
@@ -238,14 +231,5 @@ coil links these groups by default; set them to change coil's colours.
 
 CoilParentSelected      The current directory in the parent pane. Links to
                         |hl-Visual|.
-CoilDir                 Directories in |:CoilPreview|'s directory listings.
-                        Links to `OilDir` (else |hl-Directory|).
-CoilLink                Links there. Links to `OilLink` (else `Constant`).
-CoilDirHidden           Hidden directories there. Links to `OilDirHidden`
-                        (else `Comment`).
-CoilFileHidden          Hidden files there. Links to `OilFileHidden` (else
-                        `Comment`).
-CoilLinkHidden          Hidden links there. Links to `OilLinkHidden` (else
-                        `Comment`).
 
  vim:tw=78:ts=8:noet:ft=help:norl:

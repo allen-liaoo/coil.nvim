@@ -15,12 +15,11 @@ When oil updates, these are what can break. Public `oil.*` API (`open`, `select`
 | `oil.load_oil_buffer` | Loading a directory buffer when `BufReadCmd` can't fire, or in a window that isn't current |
 | `oil.view.render_buffer_async(buf, {refetch = true})` | Listing a buffer oil already has again |
 | `oil.view.set_last_cursor` | Putting the cursor on an entry at oil's next render (`H`, clicks, `g.`, `:Oil` from the middle pane) |
-| `oil.view.should_display` | oil's hidden-file rules for `:CoilPreview`'s name lists |
+| `oil.view.should_display` | oil's hidden-file rules, to keep the cursor on an entry `g.` won't hide |
 | `oil.mutator.parser.parse_line`, `oil.columns.get_supported_columns` | Byte ranges of each column on a line: what side panes conceal, and where the name starts |
-| `oil.columns` `create_sort_value_factory` / `get_sort_value` | Rebuilding oil's private sort comparator for name lists |
 | `oil.util.run_after_load`, `is_oil_bufnr`, `get_adapter`, `parse_url`, `url_escape` | Waiting for listings, buffer checks, URLs |
 | `oil.config` (`keymaps`, `view_options`, `adapters`, `extra_scp_args`, `extra_s3_args`, `get_adapter_by_scheme`) | Reading the user's oil setup |
-| adapter `list`, `normalize_url`, `parse_url` | Name lists, resolving URLs and links, building download commands |
+| adapter `normalize_url`, `parse_url` | Resolving URLs and links, building download commands |
 | entry `meta` (`size`, `link_stat`, `iso_modified_date`, `date`) | Remote files' size and mtime without downloading |
 
 ## oil behaviours coil handles
@@ -55,17 +54,6 @@ side panes never get a link's URL: `bridge.resolve_dir` normalizes a link target
 adapter first and the pane shows the target's buffer directly. Non-link directories skip the
 asynchronous hop. The middle pane has no `winfixbuf` and goes through `oil.select`, which
 normalizes too.
-
-## Name lists (`:CoilPreview` only)
-
-`bridge.list_dir` lists through the adapter directly (`adapter.list(url, columns, cb)`), so local,
-SSH, S3 and trash directories all work, without touching oil's cache (oil's own buffers are
-unaffected). It requests only the columns the sort needs, so local listings `stat` entries only
-when sorting by size or mtime. Results stream in batches until the adapter is done, and callbacks
-are moved onto the main loop, since adapters may call back from libuv. It sorts like oil by
-rebuilding oil's comparator from `view_options.sort`, so a preview has the order you'll see after
-entering. `opts.always_show` keeps one named entry even when hidden; it was for the old
-name-list parent pane's current directory, and nothing passes it now. A missing directory lists as empty, as in oil.
 
 ## Plain oil is unchanged
 

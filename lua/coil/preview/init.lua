@@ -1,9 +1,8 @@
--- Standalone file preview: show a target (file or directory) in any window.
--- Knows nothing about oil or coil's panes; directory listing is injected via `list_dir`, and
--- downloading remote files via `fetch`.
+-- File preview: show a file in any window. Directories are the caller's (the column view shows
+-- them as oil buffers). Knows nothing about oil or coil's panes; downloading remote files is
+-- injected via `fetch`.
 local buffer = require("coil.preview.buffer")
 local classify = require("coil.preview.classify")
-local directory = require("coil.preview.providers.directory")
 local image = require("coil.preview.image")
 local remote = require("coil.preview.remote")
 local text = require("coil.preview.providers.text")
@@ -21,19 +20,15 @@ local M = {}
 ---@field size? integer Size in bytes, if known without reading the file (remote targets)
 ---@field mtime? string|number When it last changed, in any form (remote targets)
 
----@alias coil.ListDir fun(url: string, cb: fun(err?: string, entries?: coil.ListEntry[]))
-
 ---@class (exact) coil.PreviewOpts
 ---@field max_bytes integer Files larger than this get no text preview
 ---@field max_lines integer Read at most this many lines of a text file
 ---@field sniff_bytes integer Bytes read to detect binary content
----@field loading_delay_ms integer Wait this long before showing "Loading..."
 ---@field images boolean Draw images with image.nvim when it is installed and set up
 ---@field image_delay_ms integer Wait this long after an image's preview is shown before working on the image
 ---@field thumbnail_size integer[] Images are drawn from thumbnails at most {width, height} pixels (setup only)
 ---@field prefetch integer prefetch() prepares images up to this many entries from the cursor (0 for none)
 ---@field thumbnail_cache_mb number|false Size limit of the thumbnail cache in MiB (setup only; false for none)
----@field list_dir? coil.ListDir Lists directories for directory previews
 ---@field fetch? coil.Fetch Downloads remote targets (those without a local path)
 ---@field remote_max_bytes integer Remote images, videos and PDFs larger than this aren't downloaded (other remote files: max_bytes)
 ---@field remote_delay_ms integer Wait this long after a remote file's preview is shown before downloading it
@@ -44,13 +39,11 @@ local defaults = {
   max_bytes = 2 * 1024 * 1024,
   max_lines = 1000,
   sniff_bytes = 8192,
-  loading_delay_ms = 100,
   images = true,
   image_delay_ms = 100,
   thumbnail_size = { 600, 900 },
   prefetch = 2,
   thumbnail_cache_mb = 200,
-  list_dir = nil,
   fetch = nil,
   remote_max_bytes = 20 * 1024 * 1024,
   remote_delay_ms = 200,
@@ -71,7 +64,7 @@ M.setup = function(opts)
 end
 
 -- Bumped on every show/clear. Async work compares its generation before touching the window,
--- so a slow listing can never overwrite a newer preview.
+-- so a slow download or thumbnail can never overwrite a newer preview.
 ---@type table<integer, integer>
 local generations = {}
 
@@ -111,33 +104,6 @@ local function place(winid, gen, bufnr)
   if not is_latest(winid, gen) or not buffer.set_win_buf(winid, bufnr) then
     buffer.discard(bufnr)
   end
-end
-
----@param winid integer
----@param gen integer
----@param target coil.PreviewTarget
----@param opts coil.PreviewOpts
-local function show_directory(winid, gen, target, opts)
-  if not opts.list_dir then
-    return place(winid, gen, buffer.message({ "No directory lister configured" }))
-  end
-  local done = false
-  vim.defer_fn(function()
-    if not done then
-      place(winid, gen, buffer.message({ "Loading..." }))
-    end
-  end, opts.loading_delay_ms)
-  opts.list_dir(target.url, function(err, entries)
-    done = true
-    if not is_latest(winid, gen) then
-      return
-    end
-    if err then
-      place(winid, gen, buffer.message({ "Cannot list directory: " .. err }))
-    else
-      place(winid, gen, directory.render(entries or {}, target.url))
-    end
-  end)
 end
 
 -- Kinds whose preview is a picture, and what it shows
@@ -195,6 +161,8 @@ local function message_for(kind, info, opts)
     return "No preview: coil can't download files from here"
   elseif kind == "archive" then
     return "No preview for archives"
+  elseif kind == "directory" then
+    return "No preview for directories"
   end
   return string.format("No preview for %s files", kind)
 end
@@ -254,9 +222,7 @@ end
 ---@param opts coil.PreviewOpts
 local function show_file(winid, gen, target, opts)
   local kind, info = classify.classify(target, opts)
-  if kind == "directory" then
-    return show_directory(winid, gen, target, opts)
-  elseif kind == "text" then
+  if kind == "text" then
     return place(winid, gen, text.render(assert(target.path), opts))
   elseif can_draw(kind, opts) then
     ---@cast kind "image"|"video"|"pdf"
@@ -355,13 +321,13 @@ M.show = function(winid, target, opts)
       buffer.message({ "Not saved yet", "Write the oil buffer to create it" })
     )
   end
-  if not target.path and not target.is_dir then
+  if target.is_dir then
+    release_download(winid)
+    return place(winid, gen, buffer.message({ message_for("directory", {}, o) }))
+  elseif not target.path then
     return show_remote(winid, gen, target, o)
   end
   release_download(winid)
-  if target.is_dir then
-    return show_directory(winid, gen, target, o)
-  end
   show_file(winid, gen, target, o)
 end
 

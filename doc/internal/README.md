@@ -24,8 +24,8 @@ for reading in Neovim: change the source first, then the help.
   directory" separately; derive it from `nvim_win_get_buf(view.panes.current)`.
 - **Only `oil_bridge.lua` requires oil**, including oil's public `oil.*` API. If you need
   something new from oil, add it to the bridge.
-- **`preview/` knows nothing about oil or the column view.** Directory listing and downloading
-  are passed in (`list_dir`, `fetch`). Keep it that way so `:CoilPreview` and the panes can share it.
+- **`preview/` knows nothing about oil or the column view.** Downloading is passed in (`fetch`),
+  and directories are the caller's. Keep it that way, so the bridge stays the only door to oil.
 - **Plain oil must stay unchanged.** Outside a column view's middle pane, every key, command and
   oil buffer behaves as if coil weren't installed. coil never hijacks `:Oil` or `:e`.
 - **Standalone-only behaviour is opt-in** through the `standalone` options or the Nix build,
