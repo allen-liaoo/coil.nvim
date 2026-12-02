@@ -180,13 +180,13 @@
               };
             };
           };
-          nixvim-module-images = nixvimCheck "coil-nixvim-module-images" {
+          nixvim-module-thumbnails = nixvimCheck "coil-nixvim-module-thumbnails" {
             # image.nvim needs a real terminal at startup, so this one only builds (as nixvim's own
             # image.nvim tests do)
             test.runNvim = false;
             plugins.coil = {
               enable = true;
-              images.enable = true;
+              thumbnails.enable = true;
             };
           };
           # The module's `coil` runs nixvim's Neovim, and its file picker runs that `coil`

@@ -16,11 +16,12 @@ local function check_requirements()
   end
 end
 
-local function check_images()
-  vim.health.start("coil: images in previews")
-  -- The user's preview options, which default to images = true
-  if require("coil.config").get().preview.images == false then
-    return vim.health.info("Turned off (preview.images = false)")
+local function check_thumbnails()
+  vim.health.start("coil: thumbnails in previews")
+  -- The user's preview options, which default to enabled thumbnails
+  local thumbnails = require("coil.config").get().preview.thumbnails or {}
+  if thumbnails.enabled == false then
+    return vim.health.info("Turned off (preview.thumbnails.enabled = false)")
   end
   if not require("coil.preview.image").available() then
     return vim.health.info(
@@ -169,7 +170,7 @@ end
 
 M.check = function()
   check_requirements()
-  check_images()
+  check_thumbnails()
   check_previewers()
   check_command()
 end

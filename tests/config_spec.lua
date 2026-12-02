@@ -101,6 +101,28 @@ describe("config", function()
     assert.truthy(notifications[1].msg:find("ratoi, winbr", 1, true))
   end)
 
+  it("warns about unknown options in the preview's option groups", function()
+    config.setup({
+      preview = { images = false, thumbnails = { enabled = false, dely_ms = 0 }, remote = {} },
+      standalone = { preview = { remote = { cache = 1 } } },
+    })
+    assert.equals(1, #notifications)
+    assert.truthy(
+      notifications[1].msg:find(
+        "preview.images, preview.thumbnails.dely_ms, standalone.preview.remote.cache",
+        1,
+        true
+      )
+    )
+  end)
+
+  it("rejects option groups that aren't tables", function()
+    local ok, err = pcall(config.setup, { preview = { thumbnails = false } })
+    assert.is_false(ok)
+    assert.truthy(err:find("preview.thumbnails must be a table, got false", 1, true))
+    config.setup()
+  end)
+
   describe("standalone mode", function()
     after_each(function()
       vim.g.coil_standalone = nil

@@ -73,8 +73,10 @@ describe(":checkhealth coil", function()
           .. "their details instead"
       )
     )
-    coil.setup({ preview = { images = false } })
-    assert.truthy(vim.tbl_contains(check(), "info: Turned off (preview.images = false)"))
+    coil.setup({ preview = { thumbnails = { enabled = false } } })
+    assert.truthy(
+      vim.tbl_contains(check(), "info: Turned off (preview.thumbnails.enabled = false)")
+    )
     coil.setup()
   end)
 

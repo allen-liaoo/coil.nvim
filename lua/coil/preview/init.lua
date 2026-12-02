@@ -26,15 +26,23 @@ local M = {}
 ---@field max_lines integer Read at most this many lines of a text file or a previewer's output
 ---@field previewers coil.Previewer[] Tried before coil's own previewers (see previewers.lua)
 ---@field sniff_bytes integer Bytes read to detect binary content
----@field images boolean Draw images with image.nvim when it is installed and set up
----@field image_delay_ms integer Wait this long after an image's preview is shown before working on the image
----@field thumbnail_size integer[] Images are drawn from thumbnails at most {width, height} pixels (setup only)
----@field prefetch integer prefetch() prepares images up to this many entries from the cursor (0 for none)
----@field thumbnail_cache_mb number|false Size limit of the thumbnail cache in MiB (setup only; false for none)
+---@field thumbnails coil.PreviewThumbnailOpts
 ---@field fetch? coil.Fetch Downloads remote targets (those without a local path)
----@field remote_max_bytes integer Remote files shown as a picture or a program's output larger than this aren't downloaded (other remote files: max_bytes)
----@field remote_delay_ms integer Wait this long after a remote file's preview is shown before downloading it
----@field remote_cache_mb number|false Size limit of the downloaded copies in MiB (setup only; false for none)
+---@field remote coil.PreviewRemoteOpts
+
+---Thumbnail previews: pictures drawn by image.nvim
+---@class (exact) coil.PreviewThumbnailOpts
+---@field enabled boolean Draw them, when image.nvim is installed and set up
+---@field delay_ms integer Wait this long after a thumbnail preview is shown before working on the thumbnail
+---@field size integer[] Thumbnails fit {width, height} pixels (setup only)
+---@field prefetch integer prefetch() prepares thumbnails up to this many entries from the cursor (0 for none)
+---@field cache_mb number|false Size limit of the thumbnail cache in MiB (setup only; false for none)
+
+---Previews of remote files, from downloaded copies
+---@class (exact) coil.PreviewRemoteOpts
+---@field delay_ms integer Wait this long after a remote file's preview is shown before downloading it
+---@field max_bytes integer Remote files shown as a picture or a program's output larger than this aren't downloaded (other remote files: max_bytes)
+---@field cache_mb number|false Size limit of the downloaded copies in MiB (setup only; false for none)
 
 ---@type coil.PreviewOpts
 local defaults = {
@@ -42,30 +50,51 @@ local defaults = {
   max_lines = 1000,
   previewers = {},
   sniff_bytes = 8192,
-  images = true,
-  image_delay_ms = 100,
-  thumbnail_size = { 600, 900 },
-  prefetch = 2,
-  thumbnail_cache_mb = 200,
+  thumbnails = {
+    enabled = true,
+    delay_ms = 100,
+    size = { 600, 900 },
+    prefetch = 2,
+    cache_mb = 200,
+  },
   fetch = nil,
-  remote_max_bytes = 20 * 1024 * 1024,
-  remote_delay_ms = 200,
-  remote_cache_mb = 100,
+  remote = {
+    delay_ms = 200,
+    max_bytes = 20 * 1024 * 1024,
+    cache_mb = 100,
+  },
 }
+
+---The preview's options and their defaults, for checking option names
+---@return coil.PreviewOpts
+M.defaults = function()
+  return vim.deepcopy(defaults)
+end
+
+---`opts` over `base`: the option groups (thumbnails, remote) merge option by option, and a
+---`previewers` list replaces the base's instead of merging into it entry by entry
+---@param base coil.PreviewOpts
+---@param opts? table
+---@return coil.PreviewOpts
+local function merged(base, opts)
+  local ret = vim.tbl_deep_extend("force", vim.deepcopy(base), opts or {})
+  ret.previewers = opts and opts.previewers or base.previewers
+  return ret
+end
 
 ---@type coil.PreviewOpts
 local config = vim.deepcopy(defaults)
 
 ---@param opts? table
 M.setup = function(opts)
-  config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
-  -- A list replaces the default instead of merging into it entry by entry
-  config.previewers = opts and opts.previewers or {}
+  config = merged(defaults, opts)
+  local cache_mb = config.thumbnails.cache_mb
   thumbnail_cache.setup({
-    size = config.thumbnail_size,
-    max_bytes = config.thumbnail_cache_mb and config.thumbnail_cache_mb * 1024 * 1024,
+    size = config.thumbnails.size,
+    max_bytes = cache_mb and cache_mb * 1024 * 1024,
   })
-  remote.setup({ max_bytes = config.remote_cache_mb and config.remote_cache_mb * 1024 * 1024 })
+  local remote_mb = config.remote.cache_mb
+  remote.setup({ max_bytes = remote_mb and remote_mb * 1024 * 1024 })
 end
 
 -- The thumbnail cache and remote copies get their options from here, so they start with the
@@ -220,12 +249,12 @@ local function show_remote(winid, gen, target, opts)
   -- run, downloading the file wouldn't change the message.
   local list, is_blocked = previewers_for(opts)
   local kind, info = classify.by_name(list, target.url, target.name, is_blocked)
-  -- A type's own limit (the file's text: max_bytes) instead of remote_max_bytes
+  -- A type's own limit (the file's text: max_bytes) instead of remote.max_bytes
   local previewer_type = kind and types[kind]
   local own_limit = previewer_type
     and previewer_type.max_bytes
     and previewer_type.max_bytes(assert(info.previewer), opts)
-  local limit = own_limit or opts.remote_max_bytes
+  local limit = own_limit or opts.remote.max_bytes
   local msg
   if info.reason or kind == "none" then
     msg = messages.message(assert(kind), info, opts)
@@ -278,7 +307,7 @@ local function show_remote(winid, gen, target, opts)
     if not done then
       downloads[winid] = release
     end
-  end, opts.remote_delay_ms)
+  end, opts.remote.delay_ms)
 end
 
 ---The kind of preview `target` gets (text, thumbnail, binary, ...), whether or not its previewer
@@ -299,7 +328,7 @@ end
 ---@param opts? table Overrides for this call (see coil.PreviewOpts)
 M.show = function(winid, target, opts)
   ---@type coil.PreviewOpts
-  local o = vim.tbl_extend("force", config, opts or {})
+  local o = merged(config, opts)
   local gen = next_generation(winid)
   if target.unsaved then
     return place(
@@ -355,10 +384,10 @@ M.clear = function(winid, lines)
   place(winid, next_generation(winid), buffer.message(lines or {}))
 end
 
----How far from the cursor prefetch() should look, in entries (the `prefetch` option)
+---How far from the cursor prefetch() should look, in entries (the `thumbnails.prefetch` option)
 ---@return integer
 M.prefetch_distance = function()
-  return config.prefetch
+  return config.thumbnails.prefetch
 end
 
 ---Prepare previews of the local files among `targets` (entries near the cursor, nearest first) in

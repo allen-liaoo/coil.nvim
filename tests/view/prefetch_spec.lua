@@ -8,7 +8,9 @@ describe("thumbnail prefetch", function()
 
   ---@param opts? table coil's `preview` options
   local function setup(opts)
-    coil.setup({ preview = vim.tbl_extend("force", { image_delay_ms = 0 }, opts or {}) })
+    coil.setup({
+      preview = vim.tbl_deep_extend("force", { thumbnails = { delay_ms = 0 } }, opts or {}),
+    })
     -- After coil.setup(), which sets up the thumbnail cache
     h.thumbnail_cache(h.tmpdir())
   end
@@ -94,7 +96,7 @@ describe("thumbnail prefetch", function()
   end)
 
   it("can be turned off", function()
-    setup({ prefetch = 0 })
+    setup({ thumbnails = { prefetch = 0 } })
     local view = h.open_view(dir)
     move_to(view, "d.png")
     vim.wait(100)

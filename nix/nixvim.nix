@@ -3,7 +3,7 @@
 #   imports = [ inputs.coil-nvim.nixvimModules.default ];
 #   plugins.coil = {
 #     enable = true;
-#     images.enable = true;
+#     thumbnails.enable = true;
 #     settings = { ratio = [ 1 3 4 ]; };
 #   };
 #
@@ -44,14 +44,14 @@ packages:
           "l" = "actions.go_in";
           "h" = "actions.go_out";
         };
-        preview.thumbnail_cache_mb = 500;
+        preview.thumbnails.cache_mb = 500;
         standalone.edit_here = true;
       };
 
       extraOptions = {
-        images.enable = lib.mkEnableOption ''
-          images, video frames and PDF pages in the preview: sets up image.nvim (which draws them)
-          and adds ImageMagick, ffmpeg and poppler's pdftoppm (which make the thumbnails)
+        thumbnails.enable = lib.mkEnableOption ''
+          thumbnail previews (images, video frames, PDF pages): sets up image.nvim (which draws
+          them) and adds ImageMagick, ffmpeg and poppler's pdftoppm (which make the thumbnails)
         '';
 
         # Coil cli that runs this instance of neovim
@@ -93,7 +93,7 @@ packages:
             # bsdtar, which lists archives in previews
             extraPackages = [ pkgs.libarchive ];
           }
-          (lib.mkIf cfg.images.enable {
+          (lib.mkIf cfg.thumbnails.enable {
             plugins.image.enable = lib.mkDefault true;
             # For tmux (the README has these too): kitty's default, cursor-based method lands images
             # at the cursor there, and images show only in the active tmux window

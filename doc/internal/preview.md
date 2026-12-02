@@ -33,7 +33,7 @@ The modules, from the bottom up:
   one file.
 - **Types:** `types/<type>.lua`, one module per type, listed in `types/init.lua`. Everything the
   rest of the preview knows about a type is a field there: whether it takes an `action`, `show`,
-  and optionally `blocked` (why it can't run besides a missing program: images off, no
+  and optionally `blocked` (why it can't run besides a missing program: thumbnails off, no
   image.nvim), `max_bytes` (the file's own text), `accept` (text only if it has no NUL byte) and
   `prefetch` (thumbnails near the cursor). Adding a type is adding a module.
 - **Deciding and showing:** `classify.lua` goes through the user's previewers, then coil's, asking
@@ -48,11 +48,11 @@ The user-facing rules are in the README.
   coil's own formats are previewers like the user's, at the end of the list, so a user's previewer
   for the same files wins, and `type = "none"` turns one off.
 - **Can it run** is separate from **does it match**: `requires` (default: a command's program),
-  and for pictures `images`, image.nvim and the thumbnail tool. One that can't run passes the file
-  on, so a list can fall back from one program to another. Once a previewer for some files
-  (`exts`/`match`) has matched, previewers for any file are skipped, and a `none` reached only
-  past ones that can't run gives way to what to install: the message names the missing piece
-  instead of showing a PDF's raw text or "no preview".
+  and for pictures `thumbnails.enabled`, image.nvim and the thumbnail tool. One that can't run
+  passes the file on, so a list can fall back from one program to another. Once a previewer for
+  some files (`exts`/`match`) has matched, previewers for any file are skipped, and a `none`
+  reached only past ones that can't run gives way to what to install: the message names the
+  missing piece instead of showing a PDF's raw text or "no preview".
 - **`preview.kind` ignores whether it can run**, so `open_external` treats a PDF as a picture
   whether or not poppler is installed.
 - **Actions are bounded** (`preview/action.lua`): a command is stopped after `max_lines` lines
@@ -146,8 +146,8 @@ frozen, for a 4000×3000 JPEG), then scales it, again while Neovim waits. So
 `preview/thumbnail_cache.lua` makes a small PNG in the background and draws that. What makes it is
 a `thumbnail` previewer's action (a command or a Lua function, see [Previewers](#previewers));
 coil's own are the makers below, `builtin.makers`, used by its built-in previewers.
-Measured on that JPEG: first view after 1.7 s, revisits 0.16 s (mostly `image_delay_ms`), Neovim
-never stalled more than 34 ms.
+Measured on that JPEG: first view after 1.7 s, revisits 0.16 s (mostly `thumbnails.delay_ms`),
+Neovim never stalled more than 34 ms.
 
 - **600×900, `>` (only shrink)**, like yazi's default. JPEGs are read as `photo.jpg[1200x1800>]`
   so libjpeg skips detail (0.36 s instead of 0.6 s on 12 MP). `-define jpeg:size` would do the
@@ -181,9 +181,9 @@ never stalled more than 34 ms.
   several Neovims sharing the cache stay correct, and goes down to 80% so it doesn't run on every
   new file. Temporary files older than an hour are from killed jobs; younger ones may be another
   Neovim's.
-- **Prefetch:** the view passes entries within `prefetch` lines of the cursor, nearest first, with
-  copies sized from an estimate of the pane (`image.estimated_fitter`). Remote files are skipped:
-  that would mean downloads.
+- **Prefetch:** the view passes entries within `thumbnails.prefetch` lines of the cursor, nearest
+  first, with copies sized from an estimate of the pane (`image.estimated_fitter`). Remote files
+  are skipped: that would mean downloads.
 
 ## Archives
 
@@ -213,9 +213,9 @@ with the `fetch` the caller passes; for coil, `bridge.fetcher`).
 
 - **Nothing is downloaded that couldn't be shown.** The previewer the file's name picks, and the
   size from oil's listing, rule out `none` files, previewers that can't run, and anything over the
-  limits before any transfer (`remote_max_bytes` for pictures and actions, `max_bytes` for plain
+  limits before any transfer (`remote.max_bytes` for pictures and actions, `max_bytes` for plain
   text).
-- **Only where the cursor rests:** the download starts `remote_delay_ms` after the preview shows
+- **Only where the cursor rests:** the download starts `remote.delay_ms` after the preview shows
   the file, a redraw of the same file joins the running download, and moving on stops it.
 - **Never prompts:** `scp -C -o BatchMode=yes` (plus oil's `extra_scp_args`), `aws s3 cp` (plus
   `extra_s3_args`). Hosts need key or agent auth, or an open ControlMaster. Tested against a local

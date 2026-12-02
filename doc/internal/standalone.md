@@ -197,7 +197,7 @@ arguments before Neovim can take `--cwd-file`.
   `build.package` never depends on them. The flake check `nixvim-cli` checks both.
 - **`settings` is free-form,** passed to `setup()` as is. A typed version duplicated coil's
   defaults and descriptions; the user had it removed.
-- **`images.enable`** sets up image.nvim (with `kitty_method = "unicode-placeholders"` and
+- **`thumbnails.enable`** sets up image.nvim (with `kitty_method = "unicode-placeholders"` and
   `tmux_show_only_in_active_window`, `mkDefault`) and adds ImageMagick, ffmpeg and poppler.
   image.nvim settings live here and in the Nix build's defaults, not in coil's Lua: image.nvim
   reads them in its global `setup()` only. A `require("coil").image_options()` helper was built and
@@ -205,7 +205,7 @@ arguments before Neovim can take `--cwd-file`.
 - **The module has a `key`**, so a preset and its user can both import it; without one, a second
   import declares `plugins.coil` twice. The flake check imports it twice on purpose.
 - **Checks** use nixvim's `mkTestDerivationFromNixvimModule` (nixvim from nvimx's inputs). The
-  images variant only builds (`test.runNvim = false`): image.nvim needs a terminal at startup.
+  thumbnails variant only builds (`test.runNvim = false`): image.nvim needs a terminal at startup.
 
 ## The system's text editor (`edit_here = false`)
 

@@ -51,9 +51,9 @@ describe("remote previews", function()
     preview.show(
       win,
       t,
-      vim.tbl_extend(
+      vim.tbl_deep_extend(
         "force",
-        { fetch = fetch_now, remote_delay_ms = 0, images = false },
+        { fetch = fetch_now, remote = { delay_ms = 0 }, thumbnails = { enabled = false } },
         opts or {}
       )
     )
@@ -117,12 +117,12 @@ describe("remote previews", function()
     assert.equals(2, #fetches)
   end)
 
-  it("downloads files for previewers that run a program, up to remote_max_bytes", function()
+  it("downloads files for previewers that run a program, up to remote.max_bytes", function()
     files["oil-ssh://host/a.xyz"] = "abc"
     local opts = {
       previewers = { { type = "output", exts = { "xyz" }, action = { "cat", "{src}" } } },
       max_bytes = 1,
-      remote_max_bytes = 3,
+      remote = { max_bytes = 3 },
     }
     show(target("a.xyz", 3), opts)
     wait_for({ "abc" })
@@ -140,14 +140,14 @@ describe("remote previews", function()
     show(target("big.txt", 10), { max_bytes = 4 })
     assert.same({ "Larger than 4, so the text isn't shown" }, h.win_lines(win))
     show(target("photo.png"))
-    assert.same({ "Image previews are off" }, h.win_lines(win))
+    assert.same({ "Thumbnails are off" }, h.win_lines(win))
     vim.wait(50)
     assert.equals(0, #fetches)
   end)
 
   it("never downloads files the cursor only passed over", function()
-    show(target("a.txt"), { fetch = slow_fetch, remote_delay_ms = 50 })
-    show(target("b.txt"), { fetch = slow_fetch, remote_delay_ms = 50 })
+    show(target("a.txt"), { fetch = slow_fetch, remote = { delay_ms = 50 } })
+    show(target("b.txt"), { fetch = slow_fetch, remote = { delay_ms = 50 } })
     h.wait(function()
       return #fetches == 1
     end)
@@ -193,7 +193,7 @@ describe("remote previews", function()
   end)
 
   it("deletes the least recently used copies past the size limit", function()
-    preview.setup({ remote_cache_mb = 5 / 1024 / 1024 })
+    preview.setup({ remote = { cache_mb = 5 / 1024 / 1024 } })
     files["oil-ssh://host/a.txt"] = "aaa"
     files["oil-ssh://host/b.txt"] = "bbb"
     show(target("a.txt"))

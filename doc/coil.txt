@@ -164,30 +164,35 @@ The defaults: >lua
         previewers = {},
         -- Bytes read to tell binary from text
         sniff_bytes = 8192,
-        -- Draw images (and video frames, PDF pages) with image.nvim when it
-        -- is installed and set up
-        images = true,
-        -- Wait this long (ms) after the cursor stops on an image before
-        -- working on it
-        image_delay_ms = 100,
-        -- Images are drawn from thumbnails that fit {width, height} pixels
-        -- (only read by setup())
-        thumbnail_size = { 600, 900 },
-        -- In the column view, also make thumbnails for images this many
-        -- entries from the cursor
-        prefetch = 2,
-        -- Size limit of the thumbnail cache, in MiB; the least recently
-        -- used go first (false: none)
-        thumbnail_cache_mb = 200,
-        -- Remote files (SSH, S3) are downloaded for a preview. Wait this
-        -- long (ms) after the cursor stops on one before downloading it
-        remote_delay_ms = 200,
-        -- Remote files shown as a picture or a previewer's output larger
-        -- than this aren't downloaded (other files: max_bytes)
-        remote_max_bytes = 20 * 1024 * 1024,
-        -- Size limit of the downloaded copies, in MiB (false: none). They
-        -- are deleted when Neovim exits.
-        remote_cache_mb = 100,
+        -- Thumbnail previews (images, video frames, PDF pages), drawn by
+        -- image.nvim
+        thumbnails = {
+          -- Draw them when image.nvim is installed and set up
+          enabled = true,
+          -- Wait this long (ms) after the cursor stops on a file before
+          -- working on its thumbnail
+          delay_ms = 100,
+          -- Thumbnails fit {width, height} pixels (only read by setup())
+          size = { 600, 900 },
+          -- In the column view, also make thumbnails this many entries
+          -- from the cursor
+          prefetch = 2,
+          -- Size limit of the thumbnail cache, in MiB; the least recently
+          -- used go first (false: none)
+          cache_mb = 200,
+        },
+        -- Previews of remote files (SSH, S3), from downloaded copies
+        remote = {
+          -- Wait this long (ms) after the cursor stops on a file before
+          -- downloading it
+          delay_ms = 200,
+          -- Files shown as a picture or a previewer's output larger than
+          -- this aren't downloaded (other files: max_bytes)
+          max_bytes = 20 * 1024 * 1024,
+          -- Size limit of the copies, in MiB (false: none). They are
+          -- deleted when Neovim exits.
+          cache_mb = 100,
+        },
       },
       -- Options for when Neovim is started as a file manager (see
       -- coil-standalone). Takes any option except itself. These defaults
@@ -267,11 +272,11 @@ Fields:
 - `match`: `function(path, name)` returning true for the files it handles
   (for a remote file, `path` is its URL). With `exts`, both have to match.
 - `action`: a command, with `{src}` replaced by the file's path. Its output
-  is read up to `max_lines` lines (or 4 MiB), and then it is stopped. Or a Lua function
-  `function(src, cb)` that calls `cb(lines)`, or `cb(nil, err)` when it
-  fails.
+  is read up to `max_lines` lines (or 4 MiB), and then it is stopped. Or a
+  Lua function `function(src, cb)` that calls `cb(lines)`, or
+  `cb(nil, err)` when it fails.
   - For `thumbnail`: a command that writes a PNG to `{out}`, fitting `{w}` x
-    `{h}` pixels (`thumbnail_size`). Or a Lua function
+    `{h}` pixels (`thumbnails.size`). Or a Lua function
     `function(src, out, w, h, cb)` that calls `cb(file)` with the PNG it
     wrote (`out`, or another file it moves there), or `cb(nil, err)`.
 - `requires`: the programs it needs (default: the command's). A previewer

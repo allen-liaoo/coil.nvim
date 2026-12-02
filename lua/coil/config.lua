@@ -129,6 +129,12 @@ local function check_types(new, prefix)
   if type(new.preview) ~= "table" then
     fail("%spreview must be a table, got %s", prefix, vim.inspect(new.preview))
   end
+  for _, group in ipairs({ "thumbnails", "remote" }) do
+    local value = new.preview[group]
+    if value ~= nil and type(value) ~= "table" then
+      fail("%spreview.%s must be a table, got %s", prefix, group, vim.inspect(value))
+    end
+  end
   local previewers_err = require("coil.preview.previewers").check(new.preview.previewers)
   if previewers_err then
     fail("%spreview.%s", prefix, previewers_err)
@@ -148,14 +154,23 @@ local function check_types(new, prefix)
   end
 end
 
+-- Options that are tables of options, whose names are checked too (unlike `keymaps`, whose keys
+-- are the user's)
+local GROUPS = { preview = true, ["preview.thumbnails"] = true, ["preview.remote"] = true }
+
 ---Option names in `opts` that coil doesn't have
 ---@param opts table
----@param prefix string
+---@param known table The options there are, with their defaults
+---@param path string Where `opts` is ("" at the top, "preview", ...)
+---@param prefix string Put before each name ("standalone.")
 ---@param unknown string[] Appended to
-local function find_unknown(opts, prefix, unknown)
-  for key in pairs(opts) do
-    if defaults[key] == nil or (prefix ~= "" and key == "standalone") then
-      table.insert(unknown, prefix .. key)
+local function find_unknown(opts, known, path, prefix, unknown)
+  for key, value in pairs(opts) do
+    local name = path == "" and tostring(key) or path .. "." .. tostring(key)
+    if known[key] == nil or (prefix ~= "" and name == "standalone") then
+      table.insert(unknown, prefix .. name)
+    elseif GROUPS[name] and type(value) == "table" and type(known[key]) == "table" then
+      find_unknown(value, known[key], name, prefix, unknown)
     end
   end
 end
@@ -170,10 +185,12 @@ local function validate(opts)
   check_types(resolve(opts, false), "")
   check_types(resolve(opts, true), "standalone.")
 
+  local known = vim.deepcopy(defaults)
+  known.preview = require("coil.preview").defaults()
   local unknown = {}
-  find_unknown(opts, "", unknown)
+  find_unknown(opts, known, "", "", unknown)
   if type(opts.standalone) == "table" then
-    find_unknown(opts.standalone, "standalone.", unknown)
+    find_unknown(opts.standalone, known, "", "standalone.", unknown)
   end
   if not vim.tbl_isempty(unknown) then
     table.sort(unknown)

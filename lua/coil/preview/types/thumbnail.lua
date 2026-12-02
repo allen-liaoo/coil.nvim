@@ -15,8 +15,8 @@ M.action = "optional"
 ---@param opts coil.PreviewOpts
 ---@return nil|string
 M.blocked = function(_, opts)
-  if not opts.images then
-    return "Image previews are off"
+  if not opts.thumbnails.enabled then
+    return "Thumbnails are off"
   elseif not image.available() then
     return "Set up image.nvim to see a picture of this file"
   end
@@ -67,7 +67,7 @@ M.show = function(slot, target, info, opts)
   local path, stat = assert(target.path), assert(info.stat)
   local winid = slot.winid
   -- The picture fills the window below the buffer's only line, which says what is happening
-  -- until the picture is drawn: during image_delay_ms, while the thumbnail is made, and while
+  -- until the picture is drawn: during thumbnails.delay_ms, while the thumbnail is made, and while
   -- image.nvim scales an original
   local bufnr = buffer.scratch({ "" })
   buffer.set_status(bufnr, "Loading thumbnail...")
@@ -99,12 +99,12 @@ M.show = function(slot, target, info, opts)
         buffer.set_status(bufnr, "No preview: " .. (err or "unknown error"))
       end
     end, fit)
-  end, opts.image_delay_ms)
+  end, opts.thumbnails.delay_ms)
 end
 
 ---Make the thumbnails of `files` in the background, so they are ready when the cursor reaches
 ---them. Like the picture the cursor is on, nothing starts until the preview has stayed the same
----for `image_delay_ms`.
+---for `thumbnails.delay_ms`.
 ---@param slot coil.PreviewSlot
 ---@param files coil.PrefetchFile[]
 ---@param opts coil.PreviewOpts
@@ -123,7 +123,7 @@ M.prefetch = function(slot, files, opts)
     end
     -- Every picture fills the window from its first line
     thumbnail_cache.prefetch(thumbs, image.estimated_fitter(slot.winid, 0))
-  end, opts.image_delay_ms)
+  end, opts.thumbnails.delay_ms)
 end
 
 return M
