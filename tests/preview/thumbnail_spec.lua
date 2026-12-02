@@ -1,5 +1,7 @@
+local builtin = require("coil.preview.builtin")
 local h = require("tests.helpers")
-local thumbnail = require("coil.preview.thumbnail")
+local thumbnail = require("coil.preview.thumbnail_cache")
+local thumbnail_type = require("coil.preview.types.thumbnail")
 local uv = vim.uv or vim.loop
 
 describe("thumbnails", function()
@@ -8,7 +10,7 @@ describe("thumbnails", function()
   before_each(function()
     dir = h.tmpdir()
     cache = h.tmpdir()
-    thumbnail.setup({ dir = cache })
+    h.thumbnail_cache(cache)
     -- Count ImageMagick runs
     spawned = 0
     system = vim.system
@@ -49,7 +51,7 @@ describe("thumbnails", function()
   ---@return string|nil err
   local function get(path, fit)
     local done, thumb, err = false, nil, nil
-    thumbnail.get(path, assert(uv.fs_stat(path)), function(t, e)
+    thumbnail.get(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path), function(t, e)
       done, thumb, err = true, t, e
     end, fit)
     assert.is_true(h.wait(function()
@@ -82,13 +84,13 @@ describe("thumbnails", function()
     local first = get(path)
     assert.equals(1, spawned)
     local hit
-    thumbnail.get(path, assert(uv.fs_stat(path)), function(t)
+    thumbnail.get(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path), function(t)
       hit = t
     end)
     -- A cache hit answers straight away
     assert.equals(first, hit)
     assert.equals(1, spawned)
-    assert.equals(first, thumbnail.cached(path, assert(uv.fs_stat(path))))
+    assert.equals(first, thumbnail.cached(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path)))
   end)
 
   it("makes a new thumbnail when the file changes", function()
@@ -104,7 +106,7 @@ describe("thumbnails", function()
     local path = image("a.jpg", "100x100")
     local results = {}
     for _ = 1, 2 do
-      thumbnail.get(path, assert(uv.fs_stat(path)), function(t)
+      thumbnail.get(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path), function(t)
         table.insert(results, t)
       end)
     end
@@ -126,7 +128,7 @@ describe("thumbnails", function()
   end)
 
   it("makes prefetched thumbnails, dropping ones replaced before they start", function()
-    thumbnail.setup({ dir = cache, max_jobs = 1 })
+    h.thumbnail_cache(cache, { max_jobs = 1 })
     local a, b, c, d =
       image("a.png", "10x10"),
       image("b.png", "10x10"),
@@ -134,7 +136,11 @@ describe("thumbnails", function()
       image("d.png", "10x10")
     local function files(...)
       return vim.tbl_map(function(path)
-        return { path = path, stat = assert(uv.fs_stat(path)) }
+        return {
+          path = path,
+          stat = assert(uv.fs_stat(path)),
+          thumbnailer = h.own_thumbnailer(path),
+        }
       end, { ... })
     end
     thumbnail.prefetch(files(a, b, c))
@@ -144,7 +150,7 @@ describe("thumbnails", function()
       return thumbnail.pending() == 0
     end, 10000))
     local function cached(path)
-      return thumbnail.cached(path, assert(uv.fs_stat(path))) ~= nil
+      return thumbnail.cached(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path)) ~= nil
     end
     assert.is_true(cached(a))
     assert.is_false(cached(b))
@@ -153,16 +159,20 @@ describe("thumbnails", function()
   end)
 
   it("puts a requested thumbnail ahead of prefetched ones", function()
-    thumbnail.setup({ dir = cache, max_jobs = 1 })
+    h.thumbnail_cache(cache, { max_jobs = 1 })
     local a, b, c = image("a.png", "10x10"), image("b.png", "10x10"), image("c.png", "10x10")
     thumbnail.prefetch({
-      { path = a, stat = assert(uv.fs_stat(a)) },
-      { path = b, stat = assert(uv.fs_stat(b)) },
+      { path = a, stat = assert(uv.fs_stat(a)), thumbnailer = h.own_thumbnailer(a) },
+      { path = b, stat = assert(uv.fs_stat(b)), thumbnailer = h.own_thumbnailer(b) },
     })
     local order = {}
-    thumbnail.get(c, assert(uv.fs_stat(c)), function()
+    thumbnail.get(c, assert(uv.fs_stat(c)), h.own_thumbnailer(c), function()
       table.insert(order, "c")
-      table.insert(order, thumbnail.cached(b, assert(uv.fs_stat(b))) and "b done" or "b not done")
+      table.insert(
+        order,
+        thumbnail.cached(b, assert(uv.fs_stat(b)), h.own_thumbnailer(b)) and "b done"
+          or "b not done"
+      )
     end)
     assert.is_true(h.wait(function()
       return #order == 2
@@ -211,13 +221,16 @@ describe("thumbnails", function()
 
   it("makes prefetched copies at the given size", function()
     local path = image("a.png", "40x40")
-    thumbnail.prefetch({ { path = path, stat = assert(uv.fs_stat(path)) } }, function()
-      return 20, 10
-    end)
+    thumbnail.prefetch(
+      { { path = path, stat = assert(uv.fs_stat(path)), thumbnailer = h.own_thumbnailer(path) } },
+      function()
+        return 20, 10
+      end
+    )
     assert.is_true(h.wait(function()
       return thumbnail.pending() == 0
     end, 10000))
-    local thumb = assert(thumbnail.cached(path, assert(uv.fs_stat(path))))
+    local thumb = assert(thumbnail.cached(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path)))
     local copy = thumb:gsub("%.png$", "-20x10.png")
     assert.equals("20x10", dimensions(copy))
   end)
@@ -313,9 +326,14 @@ describe("thumbnails", function()
   local function get_with(path, previewer)
     previewer.type = "thumbnail"
     local done, thumb, err = false, nil, nil
-    thumbnail.get(path, assert(uv.fs_stat(path)), function(t, e)
-      done, thumb, err = true, t, e
-    end, nil, thumbnail.thumbnailer(previewer))
+    thumbnail.get(
+      path,
+      assert(uv.fs_stat(path)),
+      assert(thumbnail_type.thumbnailer(previewer)),
+      function(t, e)
+        done, thumb, err = true, t, e
+      end
+    )
     assert.is_true(h.wait(function()
       return done
     end, 10000))
@@ -335,7 +353,7 @@ describe("thumbnails", function()
       thumbnail.cached(
         path,
         assert(uv.fs_stat(path)),
-        thumbnail.thumbnailer({
+        thumbnail_type.thumbnailer({
           type = "thumbnail",
           action = { "magick", "{src}", "-resize", "{w}x{h}", "-negate", "png:{out}" },
         })
@@ -373,11 +391,11 @@ describe("thumbnails", function()
   end)
 
   it("names Lua functions the same way each time, and different functions differently", function()
-    local a = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.video })
-    local b = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.video })
-    local c = thumbnail.thumbnailer({ type = "thumbnail", action = thumbnail.makers.pdf })
+    local a = thumbnail_type.thumbnailer({ type = "thumbnail", action = builtin.makers.video })
+    local b = thumbnail_type.thumbnailer({ type = "thumbnail", action = builtin.makers.video })
+    local c = thumbnail_type.thumbnailer({ type = "thumbnail", action = builtin.makers.pdf })
     assert.equals(assert(a).key, assert(b).key)
     assert.are_not.equal(a.key, assert(c).key)
-    assert.is_nil(thumbnail.thumbnailer({ type = "thumbnail" }))
+    assert.is_nil(thumbnail_type.thumbnailer({ type = "thumbnail" }))
   end)
 end)

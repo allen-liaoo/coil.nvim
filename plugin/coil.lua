@@ -16,7 +16,9 @@ vim.api.nvim_create_user_command("CoilClose", function()
 end, { desc = "Close the column view" })
 
 vim.api.nvim_create_user_command("CoilClearCache", function()
-  local count, bytes = require("coil.preview.thumbnail").clear_cache()
+  -- Loading the preview sets up the thumbnail cache
+  require("coil.preview")
+  local count, bytes = require("coil.preview.thumbnail_cache").clear_cache()
   vim.notify(string.format("[coil] Deleted %d thumbnails (%.1f MiB)", count, bytes / 1024 / 1024))
 end, { desc = "Delete coil's cached image thumbnails" })
 

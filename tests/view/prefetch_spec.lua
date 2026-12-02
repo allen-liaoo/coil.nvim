@@ -1,6 +1,6 @@
 local coil = require("coil")
 local h = require("tests.helpers")
-local thumbnail = require("coil.preview.thumbnail")
+local thumbnail = require("coil.preview.thumbnail_cache")
 local uv = vim.uv or vim.loop
 
 describe("thumbnail prefetch", function()
@@ -9,8 +9,8 @@ describe("thumbnail prefetch", function()
   ---@param opts? table coil's `preview` options
   local function setup(opts)
     coil.setup({ preview = vim.tbl_extend("force", { image_delay_ms = 0 }, opts or {}) })
-    -- After coil.setup(), which resets the thumbnail module
-    thumbnail.setup({ dir = h.tmpdir() })
+    -- After coil.setup(), which sets up the thumbnail cache
+    h.thumbnail_cache(h.tmpdir())
   end
 
   before_each(function()
@@ -51,7 +51,7 @@ describe("thumbnail prefetch", function()
     local names = {}
     for _, name in ipairs({ "a", "b", "c", "d", "e", "f", "g" }) do
       local path = dir .. "/" .. name .. ".png"
-      if thumbnail.cached(path, assert(uv.fs_stat(path))) then
+      if thumbnail.cached(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path)) then
         table.insert(names, name)
       end
     end

@@ -159,4 +159,33 @@ M.reset_tab = function()
   vim.cmd("silent! tabonly!")
 end
 
+---Keep thumbnails in `dir`, made at coil's default size, without a cache size limit unless `opts`
+---gives one
+---@param dir string
+---@param opts? table More of coil.ThumbnailConfig
+M.thumbnail_cache = function(dir, opts)
+  require("coil.preview.thumbnail_cache").setup(
+    vim.tbl_extend("force", { dir = dir, size = { 600, 900 }, max_bytes = false }, opts or {})
+  )
+end
+
+---What coil's own previewers make thumbnails of `path` with: the first thumbnail previewer for it
+---whose programs are installed
+---@param path string
+---@return coil.Thumbnailer
+M.own_thumbnailer = function(path)
+  local previewers = require("coil.preview.previewers")
+  for _, previewer in ipairs(require("coil.preview.builtin").previewers) do
+    if
+      previewer.type == "thumbnail"
+      and previewer.action
+      and previewers.matches(previewer, path, vim.fs.basename(path))
+      and not previewers.missing(previewer)
+    then
+      return assert(require("coil.preview.types.thumbnail").thumbnailer(previewer))
+    end
+  end
+  error("no thumbnail previewer for " .. path)
+end
+
 return M

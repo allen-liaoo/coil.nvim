@@ -1,13 +1,16 @@
 local h = require("tests.helpers")
-local thumbnail = require("coil.preview.thumbnail")
+local thumbnail = require("coil.preview.thumbnail_cache")
 local uv = vim.uv or vim.loop
+
+-- Loaded before the tests set up the cache: loading it sets the cache up with coil's defaults
+require("coil.preview")
 
 describe("thumbnail cache limit", function()
   local dir, cache
 
   ---@param max_bytes integer|false
   local function setup(max_bytes)
-    thumbnail.setup({ dir = cache, max_bytes = max_bytes })
+    h.thumbnail_cache(cache, { max_bytes = max_bytes })
   end
 
   before_each(function()
@@ -50,7 +53,7 @@ describe("thumbnail cache limit", function()
       vim.fn.system({ "magick", "-size", "4x4", "xc:red", path })
     end
     local thumb
-    thumbnail.get(path, assert(uv.fs_stat(path)), function(t)
+    thumbnail.get(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path), function(t)
       thumb = t
     end)
     assert.is_true(h.wait(function()

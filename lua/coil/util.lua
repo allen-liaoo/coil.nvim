@@ -36,4 +36,53 @@ M.set_win_options = function(winid, options)
   end
 end
 
+---`cmd` with each `{name}` replaced by vars[name]; unknown names are left as they are
+---@param cmd string[]
+---@param vars table<string, string|number>
+---@return string[]
+M.expand = function(cmd, vars)
+  return vim.tbl_map(function(arg)
+    return (
+      arg:gsub("{(%w+)}", function(key)
+        return vars[key] ~= nil and tostring(vars[key]) or nil
+      end)
+    )
+  end, cmd)
+end
+
+---Run a program in the background; `cb` gets its result on the main loop (an exit code of -1
+---when it couldn't start)
+---@param cmd string[]
+---@param cb fun(result: vim.SystemCompleted)
+M.spawn = function(cmd, cb)
+  local ok, err = pcall(vim.system, cmd, { text = true }, function(result)
+    vim.schedule(function()
+      cb(result)
+    end)
+  end)
+  if not ok then
+    vim.schedule(function()
+      cb({ code = -1, signal = 0, stdout = "", stderr = tostring(err) })
+    end)
+  end
+end
+
+---Why a program failed: the first line of what it printed to stderr, else its exit code
+---@param result vim.SystemCompleted
+---@return string
+M.first_error_line = function(result)
+  local msg = vim.trim(result.stderr or ""):match("^[^\n]*")
+  return msg ~= "" and msg or string.format("exit code %d", result.code)
+end
+
+---ImageMagick's command: `magick` (version 7) or `convert` (version 6)
+---@return nil|string
+M.magick = function()
+  if vim.fn.executable("magick") == 1 then
+    return "magick"
+  elseif vim.fn.executable("convert") == 1 then
+    return "convert"
+  end
+end
+
 return M

@@ -17,8 +17,9 @@ local M = {}
 ---@field callbacks table<integer, fun(path?: string, err?: string)>
 ---@field cancel? fun()
 
+-- Set by setup(), which the preview calls when it loads
 ---@type integer|false
-local max_bytes = 100 * 1024 * 1024
+local max_bytes = false
 ---@type nil|string
 local dir = nil
 ---@type table<string, coil.RemoteCopy>
@@ -29,18 +30,15 @@ local total = 0
 local clock = 0
 local next_id = 0
 
----@param opts? {max_bytes?: integer|false} Size limit of all copies (false for none)
+---@param opts {max_bytes: integer|false} Size limit of all copies (false for none)
 M.setup = function(opts)
-  opts = opts or {}
-  if opts.max_bytes ~= nil then
-    max_bytes = opts.max_bytes
-  end
+  max_bytes = opts.max_bytes
 end
 
 ---Identifies one version of a remote file: a changed size or time gets a new copy
 ---@param target coil.PreviewTarget
 ---@return string
-M.key = function(target)
+local function key_of(target)
   return table.concat({ target.url, tostring(target.size), tostring(target.mtime) }, "|")
 end
 
@@ -76,7 +74,7 @@ end
 ---@param target coil.PreviewTarget
 ---@return nil|string path
 M.cached = function(target)
-  local key = M.key(target)
+  local key = key_of(target)
   local copy = copies[key]
   if copy and not uv.fs_stat(copy.path) then
     total = total - copy.size
@@ -134,7 +132,7 @@ M.download = function(target, fetch, cb)
     cb(cached)
     return function() end
   end
-  local key = M.key(target)
+  local key = key_of(target)
   next_id = next_id + 1
   local id = next_id
   local job = jobs[key]

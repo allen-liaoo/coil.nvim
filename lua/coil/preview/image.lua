@@ -61,7 +61,7 @@ local function geometry(winid, row)
 end
 
 ---The exact size image.nvim will scale an image to when it fills `cols` x `rows` cells, so a copy
----can be made at that size in the background (see thumbnail.lua's fit_thumb). image.nvim scales
+---can be made at that size in the background (see thumbnail_cache.lua's fit_thumb). image.nvim scales
 ---any image whose width differs, while Neovim waits. This follows image.nvim's renderer using its
 ---own terminal-size and aspect-ratio helpers; if they're missing or the result is off, image.nvim
 ---just scales the image itself, as it would anyway.

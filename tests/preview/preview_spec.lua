@@ -78,7 +78,7 @@ describe("preview.show", function()
 
   describe("with previewers", function()
     before_each(function()
-      require("coil.preview.command").clear_cache()
+      require("coil.preview.action").clear_cache()
     end)
 
     it("shows an action's output as it is", function()

@@ -3,14 +3,12 @@
 -- injected via `fetch`.
 local buffer = require("coil.preview.buffer")
 local classify = require("coil.preview.classify")
-local command = require("coil.preview.command")
 local image = require("coil.preview.image")
-local output = require("coil.preview.providers.output")
+local messages = require("coil.preview.messages")
 local previewers = require("coil.preview.previewers")
 local remote = require("coil.preview.remote")
-local text = require("coil.preview.providers.text")
-local thumbnail = require("coil.preview.thumbnail")
-local uv = vim.uv or vim.loop
+local thumbnail_cache = require("coil.preview.thumbnail_cache")
+local types = require("coil.preview.types")
 local M = {}
 
 ---@class (exact) coil.PreviewTarget
@@ -63,12 +61,16 @@ M.setup = function(opts)
   config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
   -- A list replaces the default instead of merging into it entry by entry
   config.previewers = opts and opts.previewers or {}
-  thumbnail.setup({
+  thumbnail_cache.setup({
     size = config.thumbnail_size,
     max_bytes = config.thumbnail_cache_mb and config.thumbnail_cache_mb * 1024 * 1024,
   })
   remote.setup({ max_bytes = config.remote_cache_mb and config.remote_cache_mb * 1024 * 1024 })
 end
+
+-- The thumbnail cache and remote copies get their options from here, so they start with the
+-- defaults too
+M.setup()
 
 -- Bumped on every show/clear. Async work compares its generation before touching the window,
 -- so a slow download or thumbnail can never overwrite a newer preview.
@@ -130,18 +132,33 @@ local function place(winid, gen, bufnr)
   end
 end
 
----@param size integer
----@return string
-local function format_size(size)
-  if size >= 1e9 then
-    return string.format("%.1fG", size / 1e9)
-  elseif size >= 1e6 then
-    return string.format("%.1fM", size / 1e6)
-  elseif size >= 1e3 then
-    return string.format("%.1fk", size / 1e3)
-  else
-    return string.format("%d", size)
-  end
+---Where a type of previewer shows one preview: a window, until the next show() there
+---@class (exact) coil.PreviewSlot
+---@field winid integer
+---@field place fun(bufnr: integer) Show `bufnr` in the window, unless a newer preview has come
+---@field current fun(): boolean Whether this is still the window's newest preview
+---@field on_stop fun(stop: fun()) Call `stop` once the window moves on (stops work in progress)
+
+---@param winid integer
+---@param gen integer
+---@return coil.PreviewSlot
+local function slot_for(winid, gen)
+  return {
+    winid = winid,
+    place = function(bufnr)
+      place(winid, gen, bufnr)
+    end,
+    current = function()
+      return is_latest(winid, gen)
+    end,
+    on_stop = function(stop)
+      if is_latest(winid, gen) then
+        runs[winid] = stop
+      else
+        stop()
+      end
+    end,
+  }
 end
 
 ---Why `previewer` can't run now (what to install or set up), or nil when it can
@@ -149,13 +166,10 @@ end
 ---@param opts coil.PreviewOpts
 ---@return nil|string
 local function blocked(previewer, opts)
-  if previewer.type == "thumbnail" then
-    -- Drawn by image.nvim
-    if not opts.images then
-      return "Image previews are off"
-    elseif not image.available() then
-      return "Set up image.nvim to see a picture of this file"
-    end
+  local previewer_type = types[previewer.type]
+  local reason = previewer_type.blocked and previewer_type.blocked(previewer, opts)
+  if reason then
+    return reason
   end
   local program = previewers.missing(previewer)
   if program then
@@ -174,122 +188,6 @@ local function previewers_for(opts)
     end
 end
 
----What the preview says for a file it shows no contents of
----@param kind coil.PreviewKind
----@param info coil.ClassifyInfo
----@param opts coil.PreviewOpts
----@return string
-local function message_for(kind, info, opts)
-  if info.reason then
-    return info.reason
-  elseif kind == "none" then
-    return info.ext and string.format("No preview for .%s files", info.ext)
-      or "No preview for this file"
-  elseif kind == "too_large" then
-    return string.format("Larger than %s, so the text isn't shown", format_size(opts.max_bytes))
-  elseif kind == "special" then
-    return string.format("Not a regular file (%s)", info.stat and info.stat.type or "unknown")
-  elseif kind == "unreadable" then
-    return "Cannot read this file: " .. (info.err or "unknown error")
-  elseif kind == "remote" then
-    return "No preview: coil can't download files from here"
-  elseif kind == "directory" then
-    return "No preview for directories"
-  end
-  return string.format("No preview for %s files", kind)
-end
-
----Draw a picture of a file once the cursor has rested on it: a thumbnail its previewer's action
----makes in the background (see thumbnail.lua), such as a video's frame or a PDF's first page.
----Without an action, image.nvim gets the file itself, which it converts and scales while Neovim
----waits.
----@param winid integer
----@param gen integer
----@param target coil.PreviewTarget
----@param previewer coil.Previewer
----@param info coil.ClassifyInfo
----@param opts coil.PreviewOpts
-local function show_picture(winid, gen, target, previewer, info, opts)
-  local path, stat = assert(target.path), assert(info.stat)
-  -- The picture fills the window below the buffer's only line, which says what is happening
-  -- until the picture is drawn: during image_delay_ms, while the thumbnail is made, and while
-  -- image.nvim scales an original
-  local bufnr = buffer.scratch({ "" })
-  buffer.set_status(bufnr, "Loading thumbnail...")
-  local thumbnailer = thumbnail.thumbnailer(previewer)
-  place(winid, gen, bufnr)
-
-  local function current()
-    return is_latest(winid, gen) and vim.api.nvim_win_get_buf(winid) == bufnr
-  end
-  ---@param file string
-  local function draw(file)
-    if current() then
-      buffer.set_status(bufnr, nil)
-      image.draw(winid, bufnr, 0, file)
-    end
-  end
-  vim.defer_fn(function()
-    if not current() then
-      return
-    elseif not thumbnailer then
-      return draw(path)
-    end
-    -- Made at the size image.nvim will draw it, so it doesn't scale it while Neovim waits
-    local fit = image.fitter(winid, 0)
-    thumbnail.get(path, stat, function(thumb, err)
-      if thumb then
-        draw(thumb)
-      elseif current() then
-        buffer.set_status(bufnr, "No preview: " .. (err or "unknown error"))
-      end
-    end, fit, thumbnailer)
-  end, opts.image_delay_ms)
-end
-
----Show the output of a previewer's action: as it is, text highlighted like the file
----@param winid integer
----@param gen integer
----@param target coil.PreviewTarget
----@param kind "text"|"output"
----@param info coil.ClassifyInfo
----@param opts coil.PreviewOpts
-local function show_output(winid, gen, target, kind, info, opts)
-  local path = assert(target.path)
-  local loading = buffer.scratch({ "" })
-  buffer.set_status(loading, "Loading...")
-  place(winid, gen, loading)
-  local cancel = command.run(
-    assert(info.previewer),
-    path,
-    assert(info.stat),
-    opts.max_lines,
-    function(result)
-      if not is_latest(winid, gen) then
-        return
-      end
-      runs[winid] = nil
-      local bufnr
-      if kind == "output" or #result.lines == 0 then
-        bufnr = output.render(result)
-      elseif table.concat(result.lines, "\n"):find("\0", 1, true) then
-        -- Decoded, but not to text (a tarball through gzip)
-        bufnr = buffer.message({ message_for("binary", {}, opts) })
-      else
-        -- Highlighted as the file without the extension the previewer matched, so `notes.md.gz`
-        -- decoded is markdown
-        local name = info.ext and path:sub(1, -#info.ext - 2) or path
-        bufnr = text.show_lines(name, result.lines)
-        output.add_notes(bufnr, output.notes(result))
-      end
-      place(winid, gen, bufnr)
-    end
-  )
-  if cancel and is_latest(winid, gen) then
-    runs[winid] = cancel
-  end
-end
-
 ---Preview a local file
 ---@param winid integer
 ---@param gen integer
@@ -297,23 +195,15 @@ end
 ---@param opts coil.PreviewOpts
 local function show_file(winid, gen, target, opts)
   local kind, info = classify.classify(target, opts, previewers_for(opts))
-  local previewer = info.previewer
-  if info.reason or not previewer then
-    -- Nothing to run
-  elseif kind == "text" and not previewer.action then
-    local bufnr, own_text = text.render(assert(target.path), opts)
-    place(winid, gen, bufnr)
-    if own_text then
-      local cut = vim.api.nvim_buf_line_count(bufnr) >= opts.max_lines
-      texts[winid] = { path = assert(target.path), bufnr = bufnr, cut = cut }
-    end
-    return
-  elseif kind == "text" or kind == "output" then
-    return show_output(winid, gen, target, kind, info, opts)
-  elseif kind == "thumbnail" then
-    return show_picture(winid, gen, target, previewer, info, opts)
+  local shows = not info.reason and info.previewer and types[kind]
+  if not shows then
+    return place(winid, gen, buffer.message({ messages.message(kind, info, opts) }))
   end
-  place(winid, gen, buffer.message({ message_for(kind, info, opts) }))
+  local own_text = shows.show(slot_for(winid, gen), target, info, opts)
+  if own_text then
+    local cut = vim.api.nvim_buf_line_count(own_text) >= opts.max_lines
+    texts[winid] = { path = assert(target.path), bufnr = own_text, cut = cut }
+  end
 end
 
 ---Preview a remote file from a local copy, downloaded once the cursor has rested on it
@@ -324,23 +214,24 @@ end
 local function show_remote(winid, gen, target, opts)
   if not opts.fetch then
     release_download(winid)
-    return place(winid, gen, buffer.message({ message_for("remote", {}, opts) }))
+    return place(winid, gen, buffer.message({ messages.message("remote", {}, opts) }))
   end
   -- The previewer that would get the file, decided by name. When it shows nothing, or can't
   -- run, downloading the file wouldn't change the message.
   local list, is_blocked = previewers_for(opts)
-  local kind, info = classify.walk(list, target.url, target.name, is_blocked, function(p, ext)
-    return p.type, { previewer = p, ext = ext }
-  end)
-  -- The file's own text, decided by its content once downloaded
-  local plain = not kind or (kind == "text" and not info.previewer.action)
-  local limit = plain and opts.max_bytes or opts.remote_max_bytes
+  local kind, info = classify.by_name(list, target.url, target.name, is_blocked)
+  -- A type's own limit (the file's text: max_bytes) instead of remote_max_bytes
+  local previewer_type = kind and types[kind]
+  local own_limit = previewer_type
+    and previewer_type.max_bytes
+    and previewer_type.max_bytes(assert(info.previewer), opts)
+  local limit = own_limit or opts.remote_max_bytes
   local msg
   if info.reason or kind == "none" then
-    msg = message_for(assert(kind), info, opts)
+    msg = messages.message(assert(kind), info, opts)
   elseif target.size and target.size > limit then
-    msg = plain and message_for("too_large", {}, opts)
-      or string.format("Larger than %s, so it isn't downloaded", format_size(limit))
+    msg = own_limit and messages.message("too_large", {}, opts)
+      or string.format("Larger than %s, so it isn't downloaded", messages.format_size(limit))
   end
   if msg then
     release_download(winid)
@@ -419,7 +310,7 @@ M.show = function(winid, target, opts)
   end
   if target.is_dir then
     release_download(winid)
-    return place(winid, gen, buffer.message({ message_for("directory", {}, o) }))
+    return place(winid, gen, buffer.message({ messages.message("directory", {}, o) }))
   elseif not target.path then
     return show_remote(winid, gen, target, o)
   end
@@ -443,7 +334,7 @@ end
 M.read_all = function(winid)
   local text_preview = texts[winid]
   if text_preview and text_preview.cut and M.shows_text(winid) then
-    text.read_rest(text_preview.bufnr, text_preview.path)
+    types.text.read_rest(text_preview.bufnr, text_preview.path)
     text_preview.cut = false
   end
 end
@@ -470,40 +361,29 @@ M.prefetch_distance = function()
   return config.prefetch
 end
 
----Prepare the images, videos and PDFs among `targets` (entries near the cursor, nearest first) in the background,
----so they are ready when the cursor reaches them. Call it after show(): like the image the cursor
----is on, nothing starts until the preview has stayed the same for `image_delay_ms`.
+---Prepare previews of the local files among `targets` (entries near the cursor, nearest first) in
+---the background, so they are ready when the cursor reaches them: the types of previewer that
+---can (thumbnails) do, for the files their previewers would show. Call it after show(); a later
+---show() in `winid` stops what hasn't started.
 ---@param winid integer The window show() last ran in
 ---@param targets coil.PreviewTarget[]
 M.prefetch = function(winid, targets)
-  if not (config.images and image.available()) then
-    return
-  end
-  local gen = generations[winid]
-  vim.defer_fn(function()
-    if generations[winid] ~= gen then
-      return
-    end
-    local files = {}
-    local list, is_blocked = previewers_for(config)
-    for _, target in ipairs(targets) do
-      if target.path and not target.is_dir and not target.unsaved then
-        -- Decided by name: a previewer that reads the content (text) stops the search
-        local kind, info = classify.walk(list, target.path, target.name, is_blocked, function(p)
-          return p.type, { previewer = p }
-        end)
-        local thumbnailer = kind == "thumbnail"
-          and not info.reason
-          and thumbnail.thumbnailer(assert(info.previewer))
-        local stat = thumbnailer and uv.fs_stat(target.path)
-        if stat and stat.type == "file" then
-          table.insert(files, { path = target.path, stat = stat, thumbnailer = thumbnailer })
-        end
+  local list, is_blocked = previewers_for(config)
+  ---@type table<coil.PreviewerType, coil.PrefetchFile[]>
+  local by_type = {}
+  for _, target in ipairs(targets) do
+    if target.path and not target.is_dir and not target.unsaved then
+      local kind, info = classify.by_name(list, target.path, target.name, is_blocked)
+      if kind and not info.reason and types[kind].prefetch then
+        by_type[kind] = by_type[kind] or {}
+        table.insert(by_type[kind], { path = target.path, previewer = assert(info.previewer) })
       end
     end
-    -- Every picture fills the window from its first line
-    thumbnail.prefetch(files, image.estimated_fitter(winid, 0))
-  end, config.image_delay_ms)
+  end
+  local slot = slot_for(winid, generations[winid])
+  for kind, files in pairs(by_type) do
+    types[kind].prefetch(slot, files, config)
+  end
 end
 
 return M

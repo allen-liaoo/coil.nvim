@@ -1,4 +1,4 @@
-local command = require("coil.preview.command")
+local action = require("coil.preview.action")
 local h = require("tests.helpers")
 local previewers = require("coil.preview.previewers")
 local uv = vim.uv or vim.loop
@@ -7,7 +7,7 @@ describe("previewer actions", function()
   local dir, file, stat
 
   before_each(function()
-    command.clear_cache()
+    action.clear_cache()
     dir = h.tmpdir()
     file = dir .. "/a.zip"
     h.write(file, { "" })
@@ -17,11 +17,11 @@ describe("previewer actions", function()
   ---Run `previewer`'s action and wait for its output
   ---@param previewer table
   ---@param max? integer
-  ---@return coil.CommandOutput
+  ---@return coil.ActionOutput
   local function run(previewer, max)
     previewer.type = previewer.type or "output"
     local result
-    command.run(previewer, file, stat, max or 100, function(output)
+    action.run(previewer, file, stat, max or 100, function(output)
       result = output
     end)
     h.wait(function()
@@ -98,7 +98,7 @@ describe("previewer actions", function()
     local previewer = { type = "output", action = { "echo", "x" } }
     run(previewer)
     local now
-    assert.is_nil(command.run(previewer, file, stat, 100, function(output)
+    assert.is_nil(action.run(previewer, file, stat, 100, function(output)
       now = output
     end))
     assert.same({ "x" }, now.lines)
@@ -106,7 +106,7 @@ describe("previewer actions", function()
     h.write(file, { "changed" })
     stat = assert(uv.fs_stat(file))
     local later = false
-    assert.is_function(command.run(previewer, file, stat, 100, function()
+    assert.is_function(action.run(previewer, file, stat, 100, function()
       later = true
     end))
     assert.is_false(later)
@@ -114,7 +114,7 @@ describe("previewer actions", function()
 
   it("calls back nothing once cancelled", function()
     local called = false
-    local cancel = command.run(
+    local cancel = action.run(
       { type = "output", action = { "echo", "x" } },
       file,
       stat,
@@ -155,7 +155,7 @@ describe("previewers", function()
   it("fill in placeholders", function()
     assert.same(
       { "x", "-o", "/out.png", "{other}", "600x900" },
-      previewers.expand(
+      require("coil.util").expand(
         { "x", "-o", "{out}", "{other}", "{w}x{h}" },
         { out = "/out.png", w = 600, h = 900 }
       )

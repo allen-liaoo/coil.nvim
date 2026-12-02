@@ -23,9 +23,26 @@ PDF pages); any other file gets one dimmed line saying why. File details are oil
 
 ## Previewers
 
-`preview/previewers.lua` holds coil's own previewers and how one matches a file; `classify.walk`
-goes through the user's, then coil's, and `preview.show` runs the one it picks. The user-facing
-rules are in the README.
+The modules, from the bottom up:
+
+- **Engines**, which know nothing about previewers: `action.lua` runs an action and previews its
+  lines, `thumbnail_cache.lua` makes thumbnails in the background and keeps them on disk,
+  `image.lua` draws with image.nvim, `remote.lua` downloads copies of remote files.
+- **Previewers:** `previewers.lua` is the schema (what a previewer is, how one matches a file,
+  validation), `builtin.lua` coil's own previewers with their thumbnail makers: every default in
+  one file.
+- **Types:** `types/<type>.lua`, one module per type, listed in `types/init.lua`. Everything the
+  rest of the preview knows about a type is a field there: whether it takes an `action`, `show`,
+  and optionally `blocked` (why it can't run besides a missing program: images off, no
+  image.nvim), `max_bytes` (the file's own text), `accept` (text only if it has no NUL byte) and
+  `prefetch` (thumbnails near the cursor). Adding a type is adding a module.
+- **Deciding and showing:** `classify.lua` goes through the user's previewers, then coil's, asking
+  the type at each; `init.lua` hands the one picked to its type's `show` with a slot for its one
+  preview: `place` a buffer (dropped if the window has moved on), `current()`, and `on_stop` for
+  work to stop when it does. The generations stay in `init.lua`, which also holds the options and
+  their defaults, passed to the engines by `setup()`.
+
+The user-facing rules are in the README.
 
 - **Data, not code:** a previewer is `{ type, exts?, match?, action?, requires?, parse? }`.
   coil's own formats are previewers like the user's, at the end of the list, so a user's previewer
@@ -38,7 +55,7 @@ rules are in the README.
   instead of showing a PDF's raw text or "no preview".
 - **`preview.kind` ignores whether it can run**, so `open_external` treats a PDF as a picture
   whether or not poppler is installed.
-- **Actions are bounded** (`preview/command.lua`): a command is stopped after `max_lines` lines
+- **Actions are bounded** (`preview/action.lua`): a command is stopped after `max_lines` lines
   of output, or when the window moves on (the window's run is stopped with its generation); Lua
   actions are cut to `max_lines`. Outputs are cached in memory by path, size, mtime, `max_lines`
   and action.
@@ -125,9 +142,9 @@ whatever image.nvim the user's nixvim has.
 
 image.nvim on its own converts any non-PNG to a full-size PNG while Neovim waits (about 13 s,
 frozen, for a 4000×3000 JPEG), then scales it, again while Neovim waits. So
-`preview/thumbnail.lua` makes a small PNG in the background and draws that. What makes it is a
-`thumbnail` previewer's action (a command or a Lua function, see [Previewers](#previewers));
-coil's own are the makers below, `thumbnail.makers`, used by its built-in previewers.
+`preview/thumbnail_cache.lua` makes a small PNG in the background and draws that. What makes it is
+a `thumbnail` previewer's action (a command or a Lua function, see [Previewers](#previewers));
+coil's own are the makers below, `builtin.makers`, used by its built-in previewers.
 Measured on that JPEG: first view after 1.7 s, revisits 0.16 s (mostly `image_delay_ms`), Neovim
 never stalled more than 34 ms.
 

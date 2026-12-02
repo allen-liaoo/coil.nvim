@@ -1,6 +1,6 @@
 local h = require("tests.helpers")
 local preview = require("coil.preview")
-local thumbnail = require("coil.preview.thumbnail")
+local thumbnail = require("coil.preview.thumbnail_cache")
 local uv = vim.uv or vim.loop
 
 -- A stand-in for image.nvim that records what coil asks of it. Headless Neovim has no terminal
@@ -44,14 +44,14 @@ describe("image previews", function()
   ---@return nil|string
   local function thumb_of(name)
     local path = dir .. "/" .. name
-    return thumbnail.cached(path, assert(uv.fs_stat(path)))
+    return thumbnail.cached(path, assert(uv.fs_stat(path)), h.own_thumbnailer(path))
   end
 
   before_each(function()
     h.reset_tab()
     preview.setup({ image_delay_ms = 0 })
     cache = h.tmpdir()
-    thumbnail.setup({ dir = cache })
+    h.thumbnail_cache(cache)
     package.loaded["image"] = fake_image_nvim()
     -- image.nvim defines :ImageReport in its setup()
     vim.api.nvim_create_user_command("ImageReport", "", {})

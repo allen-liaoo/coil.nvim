@@ -1,50 +1,41 @@
 -- Thumbnails for picture previews: a small PNG made in the background by a `thumbnail`
--- previewer's action (coil's own: ImageMagick, ffmpeg, pdftoppm) and kept on disk, so image.nvim
--- only has to fit it to the window. image.nvim on its own converts every image to a full-size PNG
--- while Neovim waits, which takes seconds for a large photo.
+-- previewer's action (see types/thumbnail.lua) and kept on disk, so image.nvim only has to fit it
+-- to the window. image.nvim on its own converts every image to a full-size PNG while Neovim
+-- waits, which takes seconds for a large photo. Knows nothing about previewers: what makes a
+-- thumbnail is passed in.
+local util = require("coil.util")
 local uv = vim.uv or vim.loop
 local M = {}
 
 ---@class (exact) coil.ThumbnailConfig
 ---@field size integer[] Largest thumbnail, {width, height} in pixels; smaller images keep their size
+---@field max_bytes integer|false Size limit of the cache; the least recently used files go first
 ---@field dir string Where thumbnails are kept
 ---@field max_jobs integer Thumbnails made at the same time
----@field max_bytes integer|false Size limit of the cache; the least recently used files go first
 
----@type coil.ThumbnailConfig
+-- The options that aren't the user's (size and max_bytes come from the preview's options)
 local defaults = {
-  size = { 600, 900 },
   dir = vim.fn.stdpath("cache") .. "/coil/thumbnails",
   max_jobs = 2,
-  max_bytes = 200 * 1024 * 1024,
 }
 
+---Set by setup(), which the preview calls when it loads
 ---@type coil.ThumbnailConfig
-local config = vim.deepcopy(defaults)
+local config
 
 -- Bytes in the cache, as far as this Neovim knows (nil until the folder has been listed)
 ---@type nil|integer
 local total = nil
 
----@param opts? table See coil.ThumbnailConfig
+---@param opts {size: integer[], max_bytes: integer|false, dir?: string, max_jobs?: integer}
 M.setup = function(opts)
-  config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts)
   total = nil
 end
 
 ---@return string
 M.dir = function()
   return config.dir
-end
-
----ImageMagick's command: `magick` (version 7) or `convert` (version 6)
----@return nil|string
-local function magick()
-  if vim.fn.executable("magick") == 1 then
-    return "magick"
-  elseif vim.fn.executable("convert") == 1 then
-    return "convert"
-  end
 end
 
 ---Makes a thumbnail of `src` that fits `w` x `h`, written to `out` (a path ending in .png). Calls
@@ -56,32 +47,13 @@ end
 ---@field make coil.ThumbnailMaker
 ---@field key string Changes when the action does, so its thumbnails are made again
 
----What makes thumbnails of `path` when no previewer is given: coil's own previewer for it
----@param path string
----@return nil|coil.Thumbnailer
-local function default_thumbnailer(path)
-  local previewers = require("coil.preview.previewers")
-  local name = vim.fs.basename(path)
-  for _, previewer in ipairs(previewers.builtin) do
-    if
-      previewer.type == "thumbnail"
-      and previewer.action
-      and previewers.matches(previewer, path, name)
-      and not previewers.missing(previewer)
-    then
-      return M.thumbnailer(previewer)
-    end
-  end
-end
-
 ---Where the thumbnail of a file at this size, length and modification time lives, made by
 ---`thumbnailer`. A changed file gets a new name, so a stale thumbnail is never shown.
 ---@param path string
 ---@param stat uv.fs_stat.result
----@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
+---@param thumbnailer coil.Thumbnailer
 ---@return string
-M.path_for = function(path, stat, thumbnailer)
-  thumbnailer = thumbnailer or default_thumbnailer(path)
+local function path_for(path, stat, thumbnailer)
   local key = table.concat({
     path,
     stat.size,
@@ -89,7 +61,7 @@ M.path_for = function(path, stat, thumbnailer)
     stat.mtime.nsec,
     config.size[1],
     config.size[2],
-    thumbnailer and thumbnailer.key or "",
+    thumbnailer.key,
   }, "|")
   return string.format("%s/%s.png", config.dir, vim.fn.sha256(key))
 end
@@ -101,7 +73,7 @@ end
 
 ---@class (exact) coil.ThumbnailJob
 ---@field src string
----@field thumbnailer? coil.Thumbnailer
+---@field thumbnailer coil.Thumbnailer
 ---@field out string
 ---@field callbacks coil.ThumbnailCallback[]
 ---@field prefetch boolean Nobody is waiting for it
@@ -244,185 +216,9 @@ M.clear_cache = function()
   return count, bytes
 end
 
----Run a command in the background; `cb` gets its result on the main loop
----@param cmd string[]
----@param cb fun(result: vim.SystemCompleted)
-local function spawn(cmd, cb)
-  local ok, err = pcall(vim.system, cmd, { text = true }, function(result)
-    vim.schedule(function()
-      cb(result)
-    end)
-  end)
-  if not ok then
-    vim.schedule(function()
-      cb({ code = -1, signal = 0, stdout = "", stderr = tostring(err) })
-    end)
-  end
-end
-
----@param result vim.SystemCompleted
----@return string
-local function first_error_line(result)
-  local msg = vim.trim(result.stderr or ""):match("^[^\n]*")
-  return msg ~= "" and msg or "failed"
-end
-
----coil's own thumbnail makers, which its previewers use
----@type table<string, coil.ThumbnailMaker>
-M.makers = {
-  -- With ImageMagick (`magick`, or `convert` for version 6)
-  image = function(src, tmp, w, h, cb)
-    local input
-    if src:lower():match("%.jpe?g$") then
-      -- Read at up to twice the thumbnail's size, which lets the JPEG decoder skip detail the
-      -- thumbnail can't show (much faster for photos). Unlike `-define jpeg:size`, it never
-      -- enlarges small images.
-      input = string.format("%s[%dx%d>]", src, w * 2, h * 2)
-    else
-      -- The first frame of an animation or the first page of a TIFF; otherwise every frame
-      -- would be written as a separate file
-      input = src .. "[0]"
-    end
-    spawn({
-      assert(magick()),
-      input,
-      -- Phone photos store their rotation separately
-      "-auto-orient",
-      -- Shrink to fit, never enlarge
-      "-thumbnail",
-      string.format("%dx%d>", w, h),
-      "png:" .. tmp,
-    }, function(result)
-      if result.code == 0 then
-        cb(tmp)
-      else
-        cb(nil, first_error_line(result))
-      end
-    end)
-  end,
-
-  -- A frame 10% of the way in, which skips black intros and title fades
-  video = function(src, tmp, w, h, cb)
-    spawn({
-      "ffprobe",
-      "-v",
-      "error",
-      "-show_entries",
-      "format=duration",
-      "-of",
-      "default=noprint_wrappers=1:nokey=1",
-      src,
-    }, function(probe)
-      local duration = tonumber(vim.trim(probe.stdout or ""))
-      spawn({
-        "ffmpeg",
-        "-nostdin",
-        "-v",
-        "error",
-        -- Before -i: seek in the file instead of decoding up to that point
-        "-ss",
-        string.format("%.3f", duration and duration * 0.1 or 0),
-        "-i",
-        src,
-        "-frames:v",
-        "1",
-        -- Shrink to fit, never enlarge
-        "-vf",
-        string.format("scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease", w, h),
-        "-f",
-        "image2",
-        "-c:v",
-        "png",
-        "-y",
-        tmp,
-      }, function(result)
-        if result.code == 0 and uv.fs_stat(tmp) then
-          cb(tmp)
-        else
-          cb(nil, result.code == 0 and "no video frame" or first_error_line(result))
-        end
-      end)
-    end)
-  end,
-
-  -- The first page, `w` pixels wide
-  pdf = function(src, tmp, w, _, cb)
-    -- pdftoppm adds the extension
-    local base = tmp:gsub("%.png$", "")
-    spawn({
-      "pdftoppm",
-      "-png",
-      "-f",
-      "1",
-      "-l",
-      "1",
-      "-singlefile",
-      "-scale-to-x",
-      tostring(w),
-      "-scale-to-y",
-      "-1",
-      src,
-      base,
-    }, function(result)
-      if result.code == 0 then
-        cb(tmp)
-      else
-        uv.fs_unlink(tmp)
-        cb(nil, first_error_line(result))
-      end
-    end)
-  end,
-}
-
----A name for a Lua function that is the same in every Neovim: where it is defined, which changes
----when its code moves. (Not its bytecode: LuaJIT patches that as it compiles hot code.)
----@param fn function
----@return string
-local function function_key(fn)
-  local info = debug.getinfo(fn, "S")
-  return string.format("%s:%d-%d", info.source, info.linedefined, info.lastlinedefined)
-end
-
----The thumbnail maker a `thumbnail` previewer's action describes: a command, with `{src}`,
----`{out}`, `{w}` and `{h}` filled in, or a Lua function. Nil without an action (the file itself
----is drawn).
----@param previewer coil.Previewer
----@return nil|coil.Thumbnailer
-M.thumbnailer = function(previewer)
-  local action = previewer.action
-  if type(action) == "table" then
-    ---@cast action string[]
-    return {
-      key = table.concat(action, "\0"),
-      make = function(src, out, w, h, cb)
-        local expand = require("coil.preview.previewers").expand
-        spawn(expand(action, { src = src, out = out, w = w, h = h }), function(result)
-          if result.code == 0 and uv.fs_stat(out) then
-            cb(out)
-          else
-            cb(nil, result.code == 0 and "no thumbnail written" or first_error_line(result))
-          end
-        end)
-      end,
-    }
-  elseif vim.is_callable(action) then
-    return {
-      key = function_key(action --[[@as function]]),
-      make = action --[[@as coil.ThumbnailMaker]],
-    }
-  end
-end
-
 ---@param job coil.ThumbnailJob
 local function run(job)
   local thumbnailer = job.thumbnailer
-  if not thumbnailer then
-    jobs[job.out] = nil
-    for _, cb in ipairs(job.callbacks) do
-      cb(nil, "nothing makes thumbnails of this file")
-    end
-    return
-  end
   running = running + 1
   vim.fn.mkdir(config.dir, "p")
   -- Written under a temporary name and renamed when complete, so a half-written thumbnail is
@@ -513,7 +309,7 @@ fit_thumb = function(thumb, fit, cb)
   if w and h then
     width, height = fit(w, h)
   end
-  local cmd = magick()
+  local cmd = util.magick()
   if not (width and height and cmd) or (width == w and height == h) then
     return cb(thumb)
   end
@@ -566,10 +362,10 @@ end
 ---The thumbnail of `path`, if it has already been made
 ---@param path string
 ---@param stat uv.fs_stat.result
----@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
+---@param thumbnailer coil.Thumbnailer What makes it
 ---@return nil|string
 M.cached = function(path, stat, thumbnailer)
-  local out = M.path_for(path, stat, thumbnailer)
+  local out = path_for(path, stat, thumbnailer)
   if exists(out) then
     return out
   end
@@ -579,11 +375,10 @@ end
 ---`cb` runs straight away on a cache hit, otherwise once the thumbnail is made.
 ---@param path string
 ---@param stat uv.fs_stat.result
+---@param thumbnailer coil.Thumbnailer What makes it
 ---@param cb coil.ThumbnailCallback
 ---@param fit? coil.ThumbnailFit Call back with a copy at this size instead (see fit_thumb)
----@param thumbnailer? coil.Thumbnailer Default: coil's own for the file
-M.get = function(path, stat, cb, fit, thumbnailer)
-  thumbnailer = thumbnailer or default_thumbnailer(path)
+M.get = function(path, stat, thumbnailer, cb, fit)
   if fit then
     local want = cb
     cb = function(thumb, err)
@@ -594,7 +389,7 @@ M.get = function(path, stat, cb, fit, thumbnailer)
       end
     end
   end
-  local out = M.path_for(path, stat, thumbnailer)
+  local out = path_for(path, stat, thumbnailer)
   if exists(out) then
     touch(out)
     return cb(out)
@@ -621,7 +416,7 @@ end
 
 ---Make thumbnails in the background, in this order, before anyone asks for them. Replaces the
 ---previous prefetch's files that haven't started yet; ones already being made are finished.
----@param files {path: string, stat: uv.fs_stat.result, thumbnailer?: coil.Thumbnailer}[] Default thumbnailer: coil's own for the file
+---@param files {path: string, stat: uv.fs_stat.result, thumbnailer: coil.Thumbnailer}[]
 ---@param fit? coil.ThumbnailFit Also make copies at this size (see fit_thumb)
 M.prefetch = function(files, fit)
   queue = vim.tbl_filter(function(job)
@@ -632,8 +427,8 @@ M.prefetch = function(files, fit)
     return true
   end, queue)
   for _, file in ipairs(files) do
-    local thumbnailer = file.thumbnailer or default_thumbnailer(file.path)
-    local out = M.path_for(file.path, file.stat, thumbnailer)
+    local thumbnailer = file.thumbnailer
+    local out = path_for(file.path, file.stat, thumbnailer)
     if exists(out) then
       if fit then
         fit_thumb(out, fit, function() end)

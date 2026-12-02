@@ -1,27 +1,21 @@
--- Lines from a previewer's action (`output`, and `text` with an action): a command's output, or
--- what a Lua function calls back with. A command is stopped once it has printed `max_lines`
--- lines, so a large file costs no more than a small one.
-local previewers = require("coil.preview.previewers")
+-- The lines a previewer's action makes (`output`, and `text` with an action), and their preview:
+-- a command's output, or what a Lua function calls back with. A command is stopped once it has
+-- printed `max_lines` lines, so a large file costs no more than a small one.
+local buffer = require("coil.preview.buffer")
+local util = require("coil.util")
 local M = {}
 
----@class (exact) coil.CommandOutput
+---@class (exact) coil.ActionOutput
 ---@field lines string[]
 ---@field more boolean Stopped after `max_lines` lines
 ---@field err? string Why it failed (some lines may have come anyway)
 
 -- Finished outputs, by file and previewer. Cleared when it gets too large: outputs are small,
 -- and each is a single run.
----@type table<string, coil.CommandOutput>
+---@type table<string, coil.ActionOutput>
 local cache = {}
 local cached = 0
 local MAX_CACHED = 50
-
----@param result vim.SystemCompleted
----@return string
-local function first_error_line(result)
-  local msg = vim.trim(result.stderr or ""):match("^[^\n]*")
-  return msg ~= "" and msg or string.format("exit code %d", result.code)
-end
 
 ---Run `cmd` and collect what it prints, a line at a time, stopping it after `max` lines.
 ---`cb` runs on the main loop, unless the returned function cancels it first.
@@ -66,7 +60,11 @@ local function read_lines(cmd, max, cb)
       if not stopped and partial ~= "" then
         table.insert(lines, partial)
       end
-      cb(lines, stopped, (not stopped and result.code ~= 0) and first_error_line(result) or nil)
+      cb(
+        lines,
+        stopped,
+        (not stopped and result.code ~= 0) and util.first_error_line(result) or nil
+      )
     end)
   end)
   if not ok then
@@ -121,7 +119,7 @@ end
 ---@param path string
 ---@param stat uv.fs_stat.result
 ---@param max integer Keep at most this many lines
----@param cb fun(output: coil.CommandOutput)
+---@param cb fun(output: coil.ActionOutput)
 ---@return nil|fun() cancel Stops the action, and `cb` isn't called; nil when `cb` already ran
 M.run = function(previewer, path, stat, max, cb)
   local action = previewer.action
@@ -151,7 +149,7 @@ M.run = function(previewer, path, stat, max, cb)
       end
       lines = parsed
     end
-    ---@type coil.CommandOutput
+    ---@type coil.ActionOutput
     local output = { lines = lines, more = more, err = err }
     if cached >= MAX_CACHED then
       cache, cached = {}, 0
@@ -162,7 +160,73 @@ M.run = function(previewer, path, stat, max, cb)
   if type(action) == "function" then
     return call(action, path, max, done)
   end
-  return read_lines(previewers.expand(action --[[@as string[] ]], { src = path }), max, done)
+  return read_lines(util.expand(action --[[@as string[] ]], { src = path }), max, done)
+end
+
+---Notes after the output: cut short, or stopped by an error
+---@param output coil.ActionOutput
+---@return string[]
+local function notes(output)
+  local ret = {}
+  if output.more then
+    table.insert(ret, string.format("(only the first %d lines)", #output.lines))
+  end
+  if output.err then
+    table.insert(ret, "Stopped by an error: " .. output.err)
+  end
+  return ret
+end
+
+---Add `lines` to the end of the preview `bufnr`, dimmed
+---@param bufnr integer
+---@param lines string[]
+local function add_dimmed(bufnr, lines)
+  if #lines == 0 then
+    return
+  end
+  local first = vim.api.nvim_buf_line_count(bufnr)
+  vim.bo[bufnr].modifiable = true
+  vim.api.nvim_buf_set_lines(bufnr, first, first, false, lines)
+  vim.bo[bufnr].modifiable = false
+  vim.bo[bufnr].modified = false
+  for i = first, first + #lines - 1 do
+    vim.api.nvim_buf_set_extmark(bufnr, buffer.ns, i, 0, { line_hl_group = "Comment" })
+  end
+end
+
+---Preview the output of the action of the previewer in `info`: a dimmed "Loading..." until it is
+---done, then what `to_buffer` makes of its lines, with notes when they were cut short or the
+---action failed. Moving on stops the action.
+---@param slot coil.PreviewSlot
+---@param target coil.PreviewTarget
+---@param info coil.ClassifyInfo
+---@param opts coil.PreviewOpts
+---@param to_buffer fun(lines: string[]): integer Makes the preview buffer of (at least one) line
+M.show = function(slot, target, info, opts, to_buffer)
+  local loading = buffer.scratch({ "" })
+  buffer.set_status(loading, "Loading...")
+  slot.place(loading)
+  local stop = M.run(
+    assert(info.previewer),
+    assert(target.path),
+    assert(info.stat),
+    opts.max_lines,
+    function(output)
+      if not slot.current() then
+        return
+      elseif #output.lines == 0 then
+        return slot.place(buffer.message({
+          output.err and ("No preview: " .. output.err) or "(no output)",
+        }))
+      end
+      local bufnr = to_buffer(output.lines)
+      add_dimmed(bufnr, notes(output))
+      slot.place(bufnr)
+    end
+  )
+  if stop then
+    slot.on_stop(stop)
+  end
 end
 
 ---Forget every output, for tests

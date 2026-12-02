@@ -1,3 +1,4 @@
+local builtin = require("coil.preview.builtin")
 local classify = require("coil.preview.classify")
 local h = require("tests.helpers")
 local previewers = require("coil.preview.previewers")
@@ -34,7 +35,7 @@ describe("preview.classify", function()
     h.write(dir .. "/a.lua", { "print(1)" })
     local kind, info = classify_name("a.lua")
     assert.equals("text", kind)
-    assert.equals(previewers.builtin[#previewers.builtin], info.previewer)
+    assert.equals(builtin.previewers[#builtin.previewers], info.previewer)
   end)
 
   it("detects binary content by NUL bytes", function()

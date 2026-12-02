@@ -1,8 +1,9 @@
 -- Previewers: which files get which preview. A previewer matches files by extension (or a
 -- function) and says what to show: the text, a program's output, a picture, or nothing. The
 -- user's previewers are tried before coil's own; the first that matches the file and can run is
--- used.
-local thumbnail = require("coil.preview.thumbnail")
+-- used. coil's own are in builtin.lua, what each type of previewer does in types/.
+local builtin = require("coil.preview.builtin")
+local types = require("coil.preview.types")
 local M = {}
 
 ---@alias coil.PreviewerType "text"|"output"|"thumbnail"|"none"
@@ -17,61 +18,6 @@ local M = {}
 ---@field action? string[]|coil.LinesAction|coil.ThumbnailMaker What to run (see the README); `{src}` in a command is the file
 ---@field requires? string[] Programs it needs; default: a command's own program
 ---@field parse? fun(line: string): nil|string output: what to show for a line of output (nil skips it)
-
-local function set(list)
-  local ret = {}
-  for _, v in ipairs(list) do
-    ret[v] = true
-  end
-  return ret
-end
-
-local IMAGES = {
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "bmp",
-  "tif",
-  "tiff",
-  "ico",
-  "avif",
-  "heic",
-  "svg",
-}
-
----coil's own previewers, after the user's: pictures of images, videos and PDFs (thumbnails made
----by thumbnail.lua's makers); the formats below show no preview, whatever their content; any
----other file shows its text, if it is text.
----@type coil.Previewer[]
-M.builtin = {
-  -- ImageMagick 7, or 6 (`convert`); without either, image.nvim gets the image itself
-  { type = "thumbnail", exts = IMAGES, action = thumbnail.makers.image, requires = { "magick" } },
-  { type = "thumbnail", exts = IMAGES, action = thumbnail.makers.image, requires = { "convert" } },
-  { type = "thumbnail", exts = IMAGES },
-  {
-    type = "thumbnail",
-    exts = { "mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv" },
-    action = thumbnail.makers.video,
-    requires = { "ffmpeg", "ffprobe" },
-  },
-  {
-    type = "thumbnail",
-    exts = { "pdf" },
-    action = thumbnail.makers.pdf,
-    requires = { "pdftoppm" },
-  },
-  {
-    type = "none",
-    exts = { "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac" },
-  },
-  {
-    type = "none",
-    exts = { "zip", "tar", "gz", "tgz", "xz", "bz2", "zst", "7z", "rar" },
-  },
-  { type = "text" },
-}
 
 ---The extension of `name` that `previewer` matched ("tar.gz"), true when it matched without one,
 ---or nil when it doesn't match
@@ -127,8 +73,6 @@ M.missing = function(previewer)
   end
 end
 
-local TYPES = set({ "text", "output", "thumbnail", "none" })
-
 ---@param value any
 ---@return boolean
 local function strings(value)
@@ -162,21 +106,21 @@ M.check = function(list)
     if type(p) ~= "table" then
       return string.format("previewers[%d] must be a table, got %s", i, vim.inspect(p))
     end
-    local optional_action = p.action == nil or command_or_function(p.action)
     -- field, whether it is right, what it should be
     local checks = {
-      { "type", TYPES[p.type] ~= nil, 'one of "text", "output", "thumbnail", "none"' },
+      { "type", types[p.type] ~= nil, 'one of "text", "output", "thumbnail", "none"' },
       { "exts", p.exts == nil or strings(p.exts), "a list of extensions" },
       { "match", p.match == nil or vim.is_callable(p.match), "a function" },
       { "requires", p.requires == nil or strings(p.requires), "a list of programs" },
       { "parse", p.parse == nil or vim.is_callable(p.parse), "a function" },
     }
-    if p.type == "output" then
+    local action = types[p.type] and types[p.type].action
+    if action == "required" then
       local ok = command_or_function(p.action)
       table.insert(checks, { "action", ok, "a command (list of strings) or a function" })
-    elseif p.type == "text" or p.type == "thumbnail" then
-      local want = "a command (list of strings), a function or nil"
-      table.insert(checks, { "action", optional_action, want })
+    elseif action == "optional" then
+      local ok = p.action == nil or command_or_function(p.action)
+      table.insert(checks, { "action", ok, "a command (list of strings), a function or nil" })
     end
     for _, check in ipairs(checks) do
       local field, ok, want = unpack(check)
@@ -197,21 +141,7 @@ end
 ---@param user coil.Previewer[]
 ---@return coil.Previewer[]
 M.all = function(user)
-  return vim.list_extend(vim.list_extend({}, user), M.builtin)
-end
-
----`cmd` with each `{name}` replaced by vars[name]; unknown names are left as they are
----@param cmd string[]
----@param vars table<string, string|number>
----@return string[]
-M.expand = function(cmd, vars)
-  return vim.tbl_map(function(arg)
-    return (
-      arg:gsub("{(%w+)}", function(key)
-        return vars[key] ~= nil and tostring(vars[key]) or nil
-      end)
-    )
-  end, cmd)
+  return vim.list_extend(vim.list_extend({}, user), builtin.previewers)
 end
 
 return M
