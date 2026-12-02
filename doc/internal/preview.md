@@ -56,9 +56,10 @@ The user-facing rules are in the README.
 - **`preview.kind` ignores whether it can run**, so `open_external` treats a PDF as a picture
   whether or not poppler is installed.
 - **Actions are bounded** (`preview/action.lua`): a command is stopped after `max_lines` lines
-  of output, or when the window moves on (the window's run is stopped with its generation); Lua
-  actions are cut to `max_lines`. Outputs are cached in memory by path, size, mtime, `max_lines`
-  and action.
+  of output, or 4 MiB (a decompressed binary may have no line breaks; line breaks are looked for
+  only in new output, so one long line isn't rescanned per chunk), or when the window moves on
+  (the window's run is stopped with its generation); Lua actions are cut to `max_lines`. Outputs
+  are cached in memory by path, size, mtime, `max_lines` and action.
 - **Only plain `text` previews have the file's lines.** Text from an action isn't the file's
   content, so entering the pane reads nothing more and the open keys don't place the cursor.
 
@@ -201,8 +202,9 @@ any other.
   7z header is an error, shown as such).
 - **Tree:** `.` and leading `/` are dropped, directories that aren't listed themselves are added,
   and entries keep the archive's order.
-- **Single compressed files** (`.gz`, `.xz`, ...) get coil's `none`, after the tarball
-  previewers, which end the same way.
+- **Single compressed files** (`.gz`, `.xz`, ...) are `output` previewers too, decompressing
+  with their own program (`gzip -dc`, ...), after the tarball previewers, which end the same way.
+  Output with a NUL byte (an image decompressed) shows the binary message, for every action.
 
 ## Remote files
 

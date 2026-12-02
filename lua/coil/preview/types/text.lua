@@ -3,7 +3,6 @@
 -- LSP clients attach to a preview).
 local action = require("coil.preview.action")
 local buffer = require("coil.preview.buffer")
-local messages = require("coil.preview.messages")
 local M = {}
 
 M.action = "optional"
@@ -70,10 +69,6 @@ M.show = function(slot, target, info, opts)
   local path = assert(target.path)
   if assert(info.previewer).action then
     return action.show(slot, target, info, opts, function(lines)
-      if table.concat(lines, "\n"):find("\0", 1, true) then
-        -- Decoded, but not to text (a tarball through gzip)
-        return buffer.message({ messages.message("binary", {}, opts) })
-      end
       -- Highlighted as the file without the extension the previewer matched, so `notes.md.gz`
       -- decoded is markdown
       return show_lines(info.ext and path:sub(1, -#info.ext - 2) or path, lines)

@@ -1,7 +1,7 @@
 -- coil's own previewers, tried after the user's: pictures of images, videos and PDFs, made by the
--- thumbnail makers below; the paths in archives, as a tree; no preview for audio and single
--- compressed files, whatever their content; the text of any other file, if it is text. They are ordinary previewers (see previewers.lua): the user's
--- can turn them off or replace them.
+-- thumbnail makers below; the paths in archives, as a tree; single compressed files decompressed;
+-- no preview for audio, whatever its content; the text of any other file, if it is text. They are
+-- ordinary previewers (see previewers.lua): the user's can turn them off or replace them.
 local util = require("coil.util")
 local uv = vim.uv or vim.loop
 local M = {}
@@ -194,11 +194,13 @@ M.previewers = {
   { type = "output", exts = ARCHIVES, action = { "bsdtar", "-tf", "{src}" }, tree = true },
   { type = "output", exts = TARBALLS, action = { "tar", "-tf", "{src}" }, tree = true },
   { type = "output", exts = ZIPS, action = { "unzip", "-Z1", "{src}" }, tree = true },
-  -- A single compressed file, after the tarballs that end the same way
-  {
-    type = "none",
-    exts = { "gz", "bz2", "xz", "zst", "lz", "lzma", "lz4", "z" },
-  },
+  -- A single compressed file, decompressed; after the tarballs, which end the same way
+  { type = "output", exts = { "gz", "z" }, action = { "gzip", "-dc", "{src}" } },
+  { type = "output", exts = { "bz2" }, action = { "bzip2", "-dc", "{src}" } },
+  { type = "output", exts = { "xz", "lzma" }, action = { "xz", "-dc", "{src}" } },
+  { type = "output", exts = { "zst" }, action = { "zstd", "-dc", "{src}" } },
+  { type = "output", exts = { "lz" }, action = { "lzip", "-dc", "{src}" } },
+  { type = "output", exts = { "lz4" }, action = { "lz4", "-dc", "{src}" } },
   { type = "text" },
 }
 

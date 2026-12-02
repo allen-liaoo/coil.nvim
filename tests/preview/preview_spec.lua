@@ -47,13 +47,11 @@ describe("preview.show", function()
   it("says why files without text or a picture have no preview", function()
     h.write_bytes(dir .. "/blob.dat", "ab\0cd")
     h.write(dir .. "/song.mp3", { "" })
-    h.write(dir .. "/notes.txt.gz", { "" })
     h.write(dir .. "/big.txt", { "too big" })
     vim.fn.system({ "mkfifo", dir .. "/pipe" })
     local cases = {
       { target("blob.dat"), "No preview for binary files" },
       { target("song.mp3"), "No preview for .mp3 files" },
-      { target("notes.txt.gz"), "No preview for .gz files" },
       { target("big.txt"), "Larger than 4, so the text isn't shown", { max_bytes = 4 } },
       { target("pipe"), "Not a regular file (fifo)" },
       { target("missing.txt"), "^Cannot read this file: " },
@@ -176,6 +174,22 @@ describe("preview.show", function()
       )
       -- Not the file's own text, so its lines aren't the file's
       assert.is_false(preview.shows_text(win))
+    end)
+
+    it("decompresses single compressed files with coil's previewers", function()
+      vim.fn.system({ "sh", "-c", "printf 'one\\ntwo\\n' | gzip > '" .. dir .. "/notes.txt.gz'" })
+      assert.equals(0, vim.v.shell_error)
+      preview.show(win, target("notes.txt.gz"))
+      h.wait_lines(win, { "one", "two" })
+    end)
+
+    it("says so when an action's output isn't text", function()
+      h.write(dir .. "/a.xyz", { "" })
+      local opts = {
+        previewers = { { type = "output", exts = { "xyz" }, action = { "printf", "a\\0b" } } },
+      }
+      preview.show(win, target("a.xyz"), opts)
+      h.wait_lines(win, { "No preview for binary files" })
     end)
 
     it("says so when decoded text is binary", function()

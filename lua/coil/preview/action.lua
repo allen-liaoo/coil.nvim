@@ -1,7 +1,9 @@
 -- The lines a previewer's action makes (`output`, and `text` with an action), and their preview:
 -- a command's output, or what a Lua function calls back with. A command is stopped once it has
--- printed `max_lines` lines, so a large file costs no more than a small one.
+-- printed `max_lines` lines (or MAX_BYTES, for output with few line breaks), so a large file costs
+-- no more than a small one.
 local buffer = require("coil.preview.buffer")
+local messages = require("coil.preview.messages")
 local util = require("coil.util")
 local M = {}
 
@@ -17,6 +19,9 @@ local cache = {}
 local cached = 0
 local MAX_CACHED = 50
 
+-- A command is stopped after printing this much, however few lines it was
+local MAX_BYTES = 4 * 1024 * 1024
+
 ---Run `cmd` and collect what it prints, a line at a time, stopping it after `max` lines.
 ---`cb` runs on the main loop, unless the returned function cancels it first.
 ---@param cmd string[]
@@ -24,7 +29,7 @@ local MAX_CACHED = 50
 ---@param cb fun(lines: string[], more: boolean, err?: string)
 ---@return fun() cancel Stops the program; `cb` isn't called
 local function read_lines(cmd, max, cb)
-  local lines, partial = {}, ""
+  local lines, partial, received = {}, "", 0
   local stopped, cancelled, exited = false, false, false
   ---@type vim.SystemObj
   local proc
@@ -40,15 +45,29 @@ local function read_lines(cmd, max, cb)
     if stopped or not data then
       return
     end
+    -- Line breaks are only looked for in the new data: what was left over has none
+    local start, search = 1, #partial + 1
     partial = partial .. data
-    for line in partial:gmatch("([^\n]*)\n") do
-      table.insert(lines, line)
+    received = received + #data
+    while true do
+      local newline = partial:find("\n", search, true)
+      if not newline then
+        break
+      end
+      table.insert(lines, partial:sub(start, newline - 1))
       if #lines >= max then
         stopped = true
         return stop()
       end
+      start, search = newline + 1, newline + 1
     end
-    partial = partial:match("[^\n]*$")
+    partial = partial:sub(start)
+    if received >= MAX_BYTES then
+      -- Its last line, cut short
+      table.insert(lines, partial)
+      stopped = true
+      return stop()
+    end
   end
 
   local ok, err = pcall(vim.system, cmd, { text = true, stdout = on_stdout }, function(result)
@@ -197,7 +216,8 @@ end
 
 ---Preview the output of the action of the previewer in `info`: a dimmed "Loading..." until it is
 ---done, then what `to_buffer` makes of its lines, with notes when they were cut short or the
----action failed. Moving on stops the action.
+---action failed. Output that isn't text (a NUL byte: an image decompressed) says so instead.
+---Moving on stops the action.
 ---@param slot coil.PreviewSlot
 ---@param target coil.PreviewTarget
 ---@param info coil.ClassifyInfo
@@ -220,6 +240,8 @@ M.show = function(slot, target, info, opts, to_buffer, unit)
         return slot.place(buffer.message({
           output.err and ("No preview: " .. output.err) or "(no output)",
         }))
+      elseif table.concat(output.lines, "\n"):find("\0", 1, true) then
+        return slot.place(buffer.message({ messages.message("binary", {}, opts) }))
       end
       local bufnr = to_buffer(output.lines)
       add_dimmed(bufnr, notes(output, unit))

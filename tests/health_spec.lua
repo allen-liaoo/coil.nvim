@@ -122,6 +122,12 @@ describe(":checkhealth coil", function()
       "warn: tar isn't installed, so there are no output previews of .tar, .tar.gz, .tgz and 13 "
         .. "more",
       "ok: unzip, for output previews of .zip, .jar, .war",
+      "warn: gzip isn't installed, so there are no output previews of .gz, .z",
+      "warn: bzip2 isn't installed, so there are no output previews of .bz2",
+      "warn: xz isn't installed, so there are no output previews of .xz, .lzma",
+      "warn: zstd isn't installed, so there are no output previews of .zst",
+      "warn: lzip isn't installed, so there are no output previews of .lz",
+      "warn: lz4 isn't installed, so there are no output previews of .lz4",
     }, section)
   end)
 

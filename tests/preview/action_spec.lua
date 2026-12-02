@@ -50,6 +50,14 @@ describe("previewer actions", function()
     assert.is_true((uv.hrtime() - start) / 1e6 < 2000)
   end)
 
+  it("stops the command after 4 MiB, however few lines it printed", function()
+    local output = run({ action = { "sh", "-c", "head -c 100000000 /dev/zero | tr '\\0' x" } })
+    assert.equals(1, #output.lines)
+    assert.is_true(#output.lines[1] >= 4 * 1024 * 1024)
+    assert.is_true(#output.lines[1] < 5 * 1024 * 1024)
+    assert.is_true(output.more)
+  end)
+
   it("shows what parse makes of each line", function()
     local output = run({
       action = { "printf", "header\\n= a\\n= b c\\n" },

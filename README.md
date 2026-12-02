@@ -286,7 +286,8 @@ preview = {
   - `"text"`: without `action`, the text of files that are text (no NUL byte in the first
     `sniff_bytes`, at most `max_bytes`); entering the preview pane reads all of it. With
     `action`, the text it gives, highlighted like the file without the extension `exts` matched.
-  - `"output"`: the output of `action`, as it is.
+  - `"output"`: the output of `action`, as it is (output that isn't text, with a NUL byte, says
+    so instead).
   - `"thumbnail"`: a picture, drawn by image.nvim (see [Requirements](#requirements)) from a PNG
     thumbnail that `action` makes in the background and coil keeps in its cache. Without
     `action`, image.nvim gets the file itself, which it converts and scales while Neovim waits.
@@ -296,8 +297,8 @@ preview = {
 - `match`: `function(path, name)` returning true for the files it handles (for a remote file,
   `path` is its URL). With `exts`, both have to match.
 - `action`: a command, with `{src}` replaced by the file's path. Its output is read up to
-  `max_lines` lines, and then it is stopped. Or a Lua function `function(src, cb)` that calls
-  `cb(lines)`, or `cb(nil, err)` when it fails.
+  `max_lines` lines (or 4 MiB), and then it is stopped. Or a Lua function `function(src, cb)`
+  that calls `cb(lines)`, or `cb(nil, err)` when it fails.
   - For `thumbnail`: a command that writes a PNG to `{out}`, fitting `{w}` x `{h}` pixels
     (`thumbnail_size`). Or a Lua function `function(src, out, w, h, cb)` that calls `cb(file)`
     with the PNG it wrote (`out`, or another file it moves there), or `cb(nil, err)`.
@@ -309,14 +310,7 @@ preview = {
 - `tree` (`output`): `true` when the lines are paths (`a/b.txt`, directories may end in `/`),
   shown as a tree.
 
-Once a previewer with `exts` or `match` has matched a file, previewers for any file are passed
-over: a PDF whose thumbnail tool is missing says what to install instead of showing its text.
-
-coil's own previewers come after yours: pictures of images (thumbnails by ImageMagick, or the
-image itself without it), videos (a frame, by ffmpeg) and PDFs (the first page, by `pdftoppm`),
-the paths in archives as a tree (by `bsdtar`, or `tar` for tarballs and `unzip` for zip files), no
-preview for audio files and single compressed files (`.gz`, `.xz`, ...), and the text of any other
-file that is text.
+coil's own previewers come after yours: see [`lua/coil/preview/builtin.lua`](lua/coil/preview/builtin.lua).
 
 ## Nix
 
