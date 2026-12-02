@@ -7,10 +7,15 @@ help:
 	@echo 'Usage:'
 	@sed -n 's/^##//p' $(MAKEFILE_LIST) | column -t -s ':' | sed -e 's/^/ /'
 
+# The whole suite is killed after this long. Plenary's own per-file timeout only sends SIGTERM,
+# which a Neovim stuck in a Lua callback never handles, so its test would outlive the run.
+# SIGKILL goes to timeout's whole process group, plenary's per-file Neovims too.
+TEST_TIMEOUT ?= 10m
+
 ## test: run the headless test suite (needs the nix dev shell)
 .PHONY: test
 test:
-	$(NVIM) --headless --clean -u tests/minimal_init.lua \
+	timeout -s KILL $(TEST_TIMEOUT) $(NVIM) --headless --clean -u tests/minimal_init.lua \
 		-c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua', sequential = true}"
 
 # Extra Neovim arguments for the dev targets, e.g. make dev-standalone ARGS="~/a ~/b"
