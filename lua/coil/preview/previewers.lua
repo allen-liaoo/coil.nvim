@@ -18,6 +18,7 @@ local M = {}
 ---@field action? string[]|coil.LinesAction|coil.ThumbnailMaker What to run (see the README); `{src}` in a command is the file
 ---@field requires? string[] Programs it needs; default: a command's own program
 ---@field parse? fun(line: string): nil|string output: what to show for a line of output (nil skips it)
+---@field tree? boolean output: the lines are paths ("a/b.txt", directories may end in "/"), shown as a tree
 
 ---The extension of `name` that `previewer` matched ("tar.gz"), true when it matched without one,
 ---or nil when it doesn't match
@@ -113,6 +114,7 @@ M.check = function(list)
       { "match", p.match == nil or vim.is_callable(p.match), "a function" },
       { "requires", p.requires == nil or strings(p.requires), "a list of programs" },
       { "parse", p.parse == nil or vim.is_callable(p.parse), "a function" },
+      { "tree", p.tree == nil or type(p.tree) == "boolean", "true or false" },
     }
     local action = types[p.type] and types[p.type].action
     if action == "required" then

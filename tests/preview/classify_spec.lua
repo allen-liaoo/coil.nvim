@@ -56,7 +56,9 @@ describe("preview.classify", function()
       ["clip.mp4"] = { "thumbnail", "mp4" },
       ["paper.pdf"] = { "thumbnail", "pdf" },
       ["song.flac"] = { "none", "flac" },
-      ["src.tar.gz"] = { "none", "gz" },
+      ["src.tar.gz"] = { "output", "tar.gz" },
+      ["disk.ISO"] = { "output", "iso" },
+      ["notes.txt.gz"] = { "none", "gz" },
     }) do
       h.write(dir .. "/" .. name, { "x" })
       local kind, info = classify_name(name)
@@ -107,11 +109,11 @@ describe("preview.classify", function()
   end)
 
   it("moves on from previewers that can't run, and says why when none can", function()
-    h.write(dir .. "/a.zip", { "x" })
+    h.write(dir .. "/a.gz", { "x" })
     h.write(dir .. "/doc.pdf", { "%PDF-1.4" })
     local user = {
-      { type = "output", exts = { "zip" }, action = { "lister-a", "{src}" } },
-      { type = "output", exts = { "zip" }, action = { "lister-b", "{src}" } },
+      { type = "text", exts = { "gz" }, action = { "lister-a", "{src}" } },
+      { type = "text", exts = { "gz" }, action = { "lister-b", "{src}" } },
     }
     ---@param missing string[]
     local function without(missing)
@@ -122,11 +124,11 @@ describe("preview.classify", function()
         end
       end
     end
-    local kind, info = classify_name("a.zip", user, without({ "lister-a" }))
-    assert.same({ "output", user[2] }, { kind, info.previewer })
-    kind, info = classify_name("a.zip", user, without({ "lister-a", "lister-b" }))
-    -- Rather than coil's own `none` for zip, which comes after them: what to install
-    assert.same({ "output", "Install lister-a" }, { kind, info.reason })
+    local kind, info = classify_name("a.gz", user, without({ "lister-a" }))
+    assert.same({ "text", user[2] }, { kind, info.previewer })
+    kind, info = classify_name("a.gz", user, without({ "lister-a", "lister-b" }))
+    -- Rather than coil's own `none` for gz, which comes after them: what to install
+    assert.same({ "text", "Install lister-a" }, { kind, info.reason })
 
     -- The text previewer is for any file, so a PDF's text isn't shown instead of its picture
     kind, info = classify_name("doc.pdf", {}, without({ "pdftoppm" }))

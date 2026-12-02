@@ -1,6 +1,6 @@
 -- coil's own previewers, tried after the user's: pictures of images, videos and PDFs, made by the
--- thumbnail makers below; no preview for audio and archives, whatever their content; the text of
--- any other file, if it is text. They are ordinary previewers (see previewers.lua): the user's
+-- thumbnail makers below; the paths in archives, as a tree; no preview for audio and single
+-- compressed files, whatever their content; the text of any other file, if it is text. They are ordinary previewers (see previewers.lua): the user's
 -- can turn them off or replace them.
 local util = require("coil.util")
 local uv = vim.uv or vim.loop
@@ -113,6 +113,45 @@ M.makers = {
   end,
 }
 
+-- Tarballs, which GNU tar decompresses by itself
+local TARBALLS = {
+  "tar",
+  "tar.gz",
+  "tgz",
+  "tar.bz2",
+  "tbz",
+  "tbz2",
+  "tar.xz",
+  "txz",
+  "tar.zst",
+  "tzst",
+  "tar.lz",
+  "tar.lzma",
+  "tlz",
+  "tar.lz4",
+  "tar.Z",
+  "taz",
+}
+
+local ZIPS = { "zip", "jar", "war" }
+
+-- What libarchive's bsdtar lists
+local ARCHIVES = vim.list_extend(
+  vim.list_extend({
+    "7z",
+    "rar",
+    "iso",
+    "cpio",
+    "deb",
+    "rpm",
+    "cab",
+    "xar",
+    "lha",
+    "lzh",
+  }, TARBALLS),
+  ZIPS
+)
+
 local IMAGES = {
   "png",
   "jpg",
@@ -150,9 +189,15 @@ M.previewers = {
     type = "none",
     exts = { "mp3", "flac", "wav", "ogg", "opus", "m4a", "aac" },
   },
+  -- libarchive's bsdtar reads nearly every format and detects compression itself; tar and
+  -- unzip are installed where it often isn't
+  { type = "output", exts = ARCHIVES, action = { "bsdtar", "-tf", "{src}" }, tree = true },
+  { type = "output", exts = TARBALLS, action = { "tar", "-tf", "{src}" }, tree = true },
+  { type = "output", exts = ZIPS, action = { "unzip", "-Z1", "{src}" }, tree = true },
+  -- A single compressed file, after the tarballs that end the same way
   {
     type = "none",
-    exts = { "zip", "tar", "gz", "tgz", "xz", "bz2", "zst", "7z", "rar" },
+    exts = { "gz", "bz2", "xz", "zst", "lz", "lzma", "lz4", "z" },
   },
   { type = "text" },
 }

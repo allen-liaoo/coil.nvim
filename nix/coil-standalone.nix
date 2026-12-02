@@ -19,6 +19,7 @@
   imagemagick,
   ffmpeg-headless,
   poppler-utils,
+  libarchive,
   oil-nvim ? vimPlugins.oil-nvim,
   coil-nvim ? callPackage ./coil-nvim.nix { },
 }:
@@ -66,7 +67,8 @@ let
     wrapRc = false;
     wrapperArgs = [
       # Thumbnails for previews: ImageMagick for images (image.nvim uses it too), ffmpeg for video
-      # frames, poppler for PDF pages. Appended, so versions already on PATH are used first
+      # frames, poppler for PDF pages; libarchive's bsdtar lists archives. Appended, so versions
+      # already on PATH are used first
       "--suffix"
       "PATH"
       ":"
@@ -74,6 +76,7 @@ let
         imagemagick
         ffmpeg-headless
         poppler-utils
+        libarchive
       ]}"
     ];
   };

@@ -77,7 +77,7 @@ M.show = function(slot, target, info, opts)
       -- Highlighted as the file without the extension the previewer matched, so `notes.md.gz`
       -- decoded is markdown
       return show_lines(info.ext and path:sub(1, -#info.ext - 2) or path, lines)
-    end)
+    end, "lines")
   end
   local ok, lines = pcall(vim.fn.readfile, path, "", opts.max_lines)
   if not ok then

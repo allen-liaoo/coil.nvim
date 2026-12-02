@@ -165,11 +165,12 @@ end
 
 ---Notes after the output: cut short, or stopped by an error
 ---@param output coil.ActionOutput
+---@param unit string What a line of output is ("lines", "entries")
 ---@return string[]
-local function notes(output)
+local function notes(output, unit)
   local ret = {}
   if output.more then
-    table.insert(ret, string.format("(only the first %d lines)", #output.lines))
+    table.insert(ret, string.format("(only the first %d %s)", #output.lines, unit))
   end
   if output.err then
     table.insert(ret, "Stopped by an error: " .. output.err)
@@ -202,7 +203,8 @@ end
 ---@param info coil.ClassifyInfo
 ---@param opts coil.PreviewOpts
 ---@param to_buffer fun(lines: string[]): integer Makes the preview buffer of (at least one) line
-M.show = function(slot, target, info, opts, to_buffer)
+---@param unit string What a line of output is, for the note when it is cut short ("lines")
+M.show = function(slot, target, info, opts, to_buffer, unit)
   local loading = buffer.scratch({ "" })
   buffer.set_status(loading, "Loading...")
   slot.place(loading)
@@ -220,7 +222,7 @@ M.show = function(slot, target, info, opts, to_buffer)
         }))
       end
       local bufnr = to_buffer(output.lines)
-      add_dimmed(bufnr, notes(output))
+      add_dimmed(bufnr, notes(output, unit))
       slot.place(bufnr)
     end
   )

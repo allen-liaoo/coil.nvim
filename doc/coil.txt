@@ -30,6 +30,9 @@ Optional tools:
 - Images in the preview: image.nvim (https://github.com/3rd/image.nvim),
   which requires ImageMagick. Video thumbnails need ffmpeg, and PDFs need
   poppler's `pdftoppm`.
+- Archive contents in the preview: `bsdtar` from libarchive, which reads
+  nearly every format. Without it, `tar` lists tarballs and `unzip` lists
+  zip files.
 - Previews of remote files: `scp` for SSH and the `aws` CLI for S3 (same
   requirements as oil).
 - Git status in every pane: oil-git-status.nvim
@@ -203,23 +206,29 @@ matches some files and says what to show. Yours are tried before coil's own,
 and the first that matches a file and can run is used. >lua
     preview = {
       previewers = {
-        -- A program's output, as it is: the paths in a zip file
+        -- A program's output, as it is: a SQLite database's schema
         {
           type = "output",
-          exts = { "zip", "jar" },
-          action = { "unzip", "-Z1", "{src}" },
+          exts = { "sqlite", "sqlite3" },
+          action = { "sqlite3", "-readonly", "{src}", ".schema" },
         },
+        -- The paths a program lists, as a tree: Android and Firefox
+        -- packages, which are zip files
         {
           type = "output",
-          exts = { "tar.gz", "tgz" },
-          action = { "tar", "-tzf", "{src}" },
+          exts = { "apk", "xpi" },
+          action = { "unzip", "-Z1", "{src}" },
+          tree = true,
         },
         -- Decoded text, highlighted like the file inside (notes.md.gz as
-        -- markdown). After tar.gz, which ends in .gz too: the first
-        -- previewer that matches is used.
+        -- markdown). Not for .tar.gz, which coil lists as an archive: the
+        -- first previewer that matches a file is used.
         {
           type = "text",
           exts = { "gz" },
+          match = function(_, name)
+            return not name:lower():find("%.tar%.gz$")
+          end,
           action = { "gzip", "-dc", "{src}" },
         },
         -- A picture, from a thumbnail the command writes (drawn by
@@ -270,6 +279,8 @@ Fields:
   install.
 - `parse` (`output`): `function(line)` returning what to show for a line of
   output, or nil to leave the line out.
+- `tree` (`output`): `true` when the lines are paths (`a/b.txt`, directories
+  may end in `/`), shown as a tree.
 
 Once a previewer with `exts` or `match` has matched a file, previewers for
 any file are passed over: a PDF whose thumbnail tool is missing says what to
@@ -277,8 +288,10 @@ install instead of showing its text.
 
 coil's own previewers come after yours: pictures of images (thumbnails by
 ImageMagick, or the image itself without it), videos (a frame, by ffmpeg) and
-PDFs (the first page, by `pdftoppm`), no preview for audio files and
-archives, and the text of any other file that is text.
+PDFs (the first page, by `pdftoppm`), the paths in archives as a tree (by
+`bsdtar`, or `tar` for tarballs and `unzip` for zip files), no preview for
+audio files and single compressed files (`.gz`, `.xz`, ...), and the text of
+any other file that is text.
 
 ==============================================================================
 6. STANDALONE MODE                                         *coil-standalone*

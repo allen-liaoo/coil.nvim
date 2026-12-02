@@ -90,6 +90,8 @@ packages:
           {
             # coil works on oil's buffers, so oil has to be set up
             plugins.oil.enable = lib.mkDefault true;
+            # bsdtar, which lists archives in previews
+            extraPackages = [ pkgs.libarchive ];
           }
           (lib.mkIf cfg.images.enable {
             plugins.image.enable = lib.mkDefault true;

@@ -47,13 +47,13 @@ describe("preview.show", function()
   it("says why files without text or a picture have no preview", function()
     h.write_bytes(dir .. "/blob.dat", "ab\0cd")
     h.write(dir .. "/song.mp3", { "" })
-    h.write(dir .. "/a.zip", { "" })
+    h.write(dir .. "/notes.txt.gz", { "" })
     h.write(dir .. "/big.txt", { "too big" })
     vim.fn.system({ "mkfifo", dir .. "/pipe" })
     local cases = {
       { target("blob.dat"), "No preview for binary files" },
       { target("song.mp3"), "No preview for .mp3 files" },
-      { target("a.zip"), "No preview for .zip files" },
+      { target("notes.txt.gz"), "No preview for .gz files" },
       { target("big.txt"), "Larger than 4, so the text isn't shown", { max_bytes = 4 } },
       { target("pipe"), "Not a regular file (fifo)" },
       { target("missing.txt"), "^Cannot read this file: " },
@@ -96,6 +96,47 @@ describe("preview.show", function()
       opts.max_lines = 1
       preview.show(win, target("a.zip"), opts)
       h.wait_lines(win, { "x", "(only the first 1 lines)" })
+    end)
+
+    it("shows paths as a tree with `tree`", function()
+      h.write(dir .. "/a.xyz", { "" })
+      local opts = {
+        previewers = {
+          {
+            type = "output",
+            exts = { "xyz" },
+            action = { "printf", "src/sub/f.txt\\nsrc/g.txt\\n" },
+            tree = true,
+          },
+        },
+      }
+      preview.show(win, target("a.xyz"), opts)
+      h.wait_lines(win, { "src/", "  sub/", "    f.txt", "  g.txt" })
+      local bufnr = vim.api.nvim_win_get_buf(win)
+      local ns = vim.api.nvim_get_namespaces()["coil_preview"]
+      local marks = vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
+      assert.same({ 0, 0, "Directory" }, { marks[1][2], marks[1][3], marks[1][4].hl_group })
+      assert.same({ 1, 2, "Directory" }, { marks[2][2], marks[2][3], marks[2][4].hl_group })
+
+      opts.max_lines = 1
+      preview.show(win, target("a.xyz"), opts)
+      h.wait_lines(win, { "src/", "  sub/", "    f.txt", "(only the first 1 entries)" })
+    end)
+
+    it("lists archives with coil's previewers", function()
+      vim.fn.mkdir(dir .. "/src/sub", "p")
+      h.write(dir .. "/src/sub/f.txt", { "f" })
+      h.write(dir .. "/src/g.txt", { "g" })
+      for _, name in ipairs({ "src.tar.gz", "src.zip" }) do
+        -- bsdtar picks the format from the name
+        local files = { "src/sub/f.txt", "src/g.txt" }
+        vim.fn.system(
+          vim.list_extend({ "bsdtar", "-a", "-cf", dir .. "/" .. name, "-C", dir }, files)
+        )
+        assert.equals(0, vim.v.shell_error)
+        preview.show(win, target(name))
+        h.wait_lines(win, { "src/", "  sub/", "    f.txt", "  g.txt" })
+      end
     end)
 
     it("says why an action failed", function()
@@ -161,16 +202,16 @@ describe("preview.show", function()
     end)
 
     it("says what to install when a previewer's program is missing", function()
-      h.write(dir .. "/a.zip", { "" })
+      h.write(dir .. "/a.xyz", { "" })
       local opts = {
         previewers = {
-          { type = "output", exts = { "zip" }, action = { "no-such-lister", "{src}" } },
+          { type = "output", exts = { "xyz" }, action = { "no-such-lister", "{src}" } },
         },
       }
-      preview.show(win, target("a.zip"), opts)
+      preview.show(win, target("a.xyz"), opts)
       assert.same({ "Install no-such-lister to preview this file" }, h.win_lines(win))
       opts.previewers[1].requires = { "sh", "also-missing" }
-      preview.show(win, target("a.zip"), opts)
+      preview.show(win, target("a.xyz"), opts)
       assert.same({ "Install also-missing to preview this file" }, h.win_lines(win))
     end)
 

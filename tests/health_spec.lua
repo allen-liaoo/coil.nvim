@@ -117,6 +117,11 @@ describe(":checkhealth coil", function()
       "warn: ffmpeg isn't installed, so there are no thumbnail previews of .mp4, .mkv, .webm and 5 "
         .. "more",
       "warn: pdftoppm isn't installed, so there are no thumbnail previews of .pdf",
+      "warn: bsdtar isn't installed, so there are no output previews of .7z, .rar, .iso and 26 "
+        .. "more",
+      "warn: tar isn't installed, so there are no output previews of .tar, .tar.gz, .tgz and 13 "
+        .. "more",
+      "ok: unzip, for output previews of .zip, .jar, .war",
     }, section)
   end)
 

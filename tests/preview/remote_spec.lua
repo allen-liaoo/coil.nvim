@@ -118,18 +118,18 @@ describe("remote previews", function()
   end)
 
   it("downloads files for previewers that run a program, up to remote_max_bytes", function()
-    files["oil-ssh://host/a.zip"] = "abc"
+    files["oil-ssh://host/a.xyz"] = "abc"
     local opts = {
-      previewers = { { type = "output", exts = { "zip" }, action = { "cat", "{src}" } } },
+      previewers = { { type = "output", exts = { "xyz" }, action = { "cat", "{src}" } } },
       max_bytes = 1,
       remote_max_bytes = 3,
     }
-    show(target("a.zip", 3), opts)
+    show(target("a.xyz", 3), opts)
     wait_for({ "abc" })
-    show(target("b.zip", 4), opts)
+    show(target("b.xyz", 4), opts)
     assert.same({ "Larger than 3, so it isn't downloaded" }, h.win_lines(win))
     opts.previewers[1].action = { "no-such-lister", "{src}" }
-    show(target("a.zip", 3), opts)
+    show(target("a.xyz", 3), opts)
     assert.same({ "Install no-such-lister to preview this file" }, h.win_lines(win))
     assert.equals(1, #fetches)
   end)

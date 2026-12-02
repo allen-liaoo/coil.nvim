@@ -60,6 +60,14 @@ describe("config", function()
         match = "previewers[1].action must be a command (list of strings), a function or nil",
       },
       {
+        opts = {
+          preview = {
+            previewers = { { type = "output", action = { "tar", "-tf", "{src}" }, tree = 1 } },
+          },
+        },
+        match = "previewers[1].tree must be true or false",
+      },
+      {
         opts = { preview = { previewers = { { type = "thumbnail", action = "magick" } } } },
         match = "previewers[1].action must be a command (list of strings), a function or nil",
       },

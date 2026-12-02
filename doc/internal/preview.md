@@ -184,6 +184,26 @@ never stalled more than 34 ms.
   copies sized from an estimate of the pane (`image.estimated_fitter`). Remote files are skipped:
   that would mean downloads.
 
+## Archives
+
+An archive's preview is an `output` previewer with `tree = true` (`preview/tree.lua`): coil's own
+are ordinary previewers in `builtin.lua`, so the user's replace them and health checks them like
+any other.
+
+- **No parsing:** the listers print one path per line. `bsdtar -tf` (libarchive: nearly every
+  format, and it detects compression itself) comes first; `tar -tf` for tarballs and `unzip -Z1`
+  for zip follow, since they are installed where bsdtar often isn't. Without any of them the
+  preview says to install bsdtar.
+- **Bounded** like every action: stopped after `max_lines` paths, and when the window moves on. A
+  tarball is still decompressed up to the last entry shown, so one huge member early on is slow,
+  never endless.
+- **Never prompts:** bsdtar, tar and unzip list names without asking for a password (an encrypted
+  7z header is an error, shown as such).
+- **Tree:** `.` and leading `/` are dropped, directories that aren't listed themselves are added,
+  and entries keep the archive's order.
+- **Single compressed files** (`.gz`, `.xz`, ...) get coil's `none`, after the tarball
+  previewers, which end the same way.
+
 ## Remote files
 
 A target without a local path (SSH, S3) is previewed from a downloaded copy (`preview/remote.lua`,

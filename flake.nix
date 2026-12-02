@@ -92,6 +92,8 @@
               # Video frames and PDF pages for previews
               pkgs.ffmpeg-headless
               pkgs.poppler-utils
+              # bsdtar lists archives for previews
+              pkgs.libarchive
             ];
 
             # Neovim is exposed through COIL_TEST_NVIM instead of PATH so the shell does not

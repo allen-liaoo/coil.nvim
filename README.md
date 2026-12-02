@@ -19,6 +19,8 @@ nix run github:allen-liaoo/coil.nvim -- ~/some/dir  # a given directory
 - [oil.nvim](https://github.com/stevearc/oil.nvim). coil uses some of oil's internals.
 - For images in the preview (optional): [image.nvim](https://github.com/3rd/image.nvim) (requires [ImageMagick](https://github.com/ImageMagick/ImageMagick)).
     Video thumbnails need [ffmpeg](https://ffmpeg.org), and PDFs need [poppler](https://poppler.freedesktop.org)'s `pdftoppm`.
+- For archive contents in the preview (optional): `bsdtar` from [libarchive](https://libarchive.org), which reads nearly every format.
+    Without it, `tar` lists tarballs and `unzip` lists zip files.
 - For previews of remote files: `scp` for SSH and the `aws` CLI for S3 (same requirements as oil).
 - For git status (optional): works well with [oil-git-status.nvim](https://github.com/refractalize/oil-git-status.nvim), since it draws git status to all oil buffers.
 - For lsp diagnostics (optional): works with [oil-lsp-diganostics](https://github.com/JezerM/oil-lsp-diagnostics.nvim), although it will not consistently show
@@ -252,12 +254,22 @@ run is used.
 ```lua
 preview = {
   previewers = {
-    -- A program's output, as it is: the paths in a zip file
-    { type = "output", exts = { "zip", "jar" }, action = { "unzip", "-Z1", "{src}" } },
-    { type = "output", exts = { "tar.gz", "tgz" }, action = { "tar", "-tzf", "{src}" } },
-    -- Decoded text, highlighted like the file inside (notes.md.gz as markdown). After tar.gz,
-    -- which ends in .gz too: the first previewer that matches is used.
-    { type = "text", exts = { "gz" }, action = { "gzip", "-dc", "{src}" } },
+    -- A program's output, as it is: a SQLite database's schema
+    {
+      type = "output",
+      exts = { "sqlite", "sqlite3" },
+      action = { "sqlite3", "-readonly", "{src}", ".schema" },
+    },
+    -- The paths a program lists, as a tree: Android and Firefox packages, which are zip files
+    { type = "output", exts = { "apk", "xpi" }, action = { "unzip", "-Z1", "{src}" }, tree = true },
+    -- Decoded text, highlighted like the file inside (notes.md.gz as markdown). Not for .tar.gz,
+    -- which coil lists as an archive: the first previewer that matches a file is used.
+    {
+      type = "text",
+      exts = { "gz" },
+      match = function(_, name) return not name:lower():find("%.tar%.gz$") end,
+      action = { "gzip", "-dc", "{src}" },
+    },
     -- A picture, from a thumbnail the command writes (drawn by image.nvim)
     {
       type = "thumbnail",
@@ -294,13 +306,17 @@ preview = {
   the preview says what to install.
 - `parse` (`output`): `function(line)` returning what to show for a line of output, or nil to
   leave the line out.
+- `tree` (`output`): `true` when the lines are paths (`a/b.txt`, directories may end in `/`),
+  shown as a tree.
 
 Once a previewer with `exts` or `match` has matched a file, previewers for any file are passed
 over: a PDF whose thumbnail tool is missing says what to install instead of showing its text.
 
 coil's own previewers come after yours: pictures of images (thumbnails by ImageMagick, or the
 image itself without it), videos (a frame, by ffmpeg) and PDFs (the first page, by `pdftoppm`),
-no preview for audio files and archives, and the text of any other file that is text.
+the paths in archives as a tree (by `bsdtar`, or `tar` for tarballs and `unzip` for zip files), no
+preview for audio files and single compressed files (`.gz`, `.xz`, ...), and the text of any other
+file that is text.
 
 ## Nix
 
@@ -371,6 +387,8 @@ in
 The module builds `coil-cli` and the file chooser for this nixvim's Neovim, as read-only options for you to install:
 - `config.plugins.coil.cli.package`: `coil`, running this nixvim's Neovim with its config
 - `config.plugins.coil.termfilechooser.package`: the [file chooser](#as-systems-file-chooser), running aformentioned `coil-cli`. 
+
+It also gives Neovim `bsdtar`, which lists archives in the preview.
 
 ### Standalone Coil
 
