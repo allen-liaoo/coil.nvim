@@ -7,6 +7,7 @@ local M = {}
 ---@field image table image.nvim's Image
 ---@field bufnr integer The preview buffer the image belongs to
 ---@field row integer 0-based buffer line the image starts at
+---@field shown? table The geometry it was last drawn at, while it may be on screen
 
 -- The image drawn in each window, at most one per window
 ---@type table<integer, coil.DrawnImage>
@@ -118,16 +119,41 @@ M.estimated_fitter = function(winid, row)
   return fitter(info.width - info.textoff, rows)
 end
 
+---Take `entry`'s image off the screen. Clearing it isn't always enough: kitty's unicode
+---placeholders are characters image.nvim writes past Neovim, which takes those cells for blank and
+---never writes them again, so the image stays wherever the next preview has nothing to draw.
+---`:mode` clears the terminal and has Neovim write every cell (`:redraw!` writes only what it
+---thinks changed). It runs before anything new is drawn (the next preview, or a picture placed
+---after this), so it can't erase that.
+---@param entry coil.DrawnImage
+---@param shallow? boolean image.nvim keeps the image's data, to draw it again
+local function hide(entry, shallow)
+  pcall(entry.image.clear, entry.image, shallow)
+  if entry.shown then
+    entry.shown = nil
+    pcall(vim.cmd.mode)
+  end
+end
+
 ---@param winid integer
 ---@param entry coil.DrawnImage
 local function render(winid, entry)
   local geom, too_small = geometry(winid, entry.row)
   buffer.set_status(entry.bufnr, too_small and "Window too small for the thumbnail" or nil)
   if not geom then
-    pcall(entry.image.clear, entry.image)
-    return
+    return hide(entry, true)
   end
-  pcall(entry.image.render, entry.image, geom)
+  if entry.shown and not vim.deep_equal(entry.shown, geom) then
+    -- Smaller or elsewhere, it wouldn't cover all of what it was drawn over (see hide)
+    hide(entry, true)
+  end
+  -- Neovim's pending updates (the status line just removed) go out first: image.nvim's writes move
+  -- the terminal's cursor without Neovim knowing, so what Neovim writes after them by relative
+  -- cursor moves can land elsewhere
+  vim.cmd.redraw()
+  if pcall(entry.image.render, entry.image, geom) then
+    entry.shown = geom
+  end
 end
 
 local group
@@ -205,7 +231,7 @@ M.clear = function(winid)
   local entry = drawn[winid]
   drawn[winid] = nil
   if entry then
-    pcall(entry.image.clear, entry.image)
+    hide(entry)
   end
 end
 

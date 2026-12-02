@@ -114,8 +114,8 @@ Nix build and nixvim module set it; the README tells everyone else.
 
 Placeholders are characters image.nvim writes straight to the terminal (U+10EEEE plus two
 diacritics per cell; the foreground colour is the image id), outside Neovim's screen model. What
-follows from that, all of it image.nvim bugs that coil doesn't work around. None was reported
-upstream as of 2026-11-18. The maintainer's nvimx patches the first two in its image.nvim
+follows from that, all of it image.nvim bugs; coil works around the third and fourth. None was
+reported upstream as of 2026-11-18. The maintainer's nvimx patches the first two in its image.nvim
 (`kitty/helpers.lua`'s `write_placeholder`), and `coil-standalone` fetches those patches from
 nvimx, pinned to a commit (`nix/coil-standalone.nix`). coil's nixvim module doesn't: it uses
 whatever image.nvim the user's nixvim has.
@@ -128,16 +128,30 @@ whatever image.nvim the user's nixvim has.
   kitty draws those over the image (vim-illuminate's underline on the word under the cursor became
   a line across every row). The fix resets attributes before the placeholders, in
   `write_placeholder` so that image.nvim's own redraws on scroll get it too.
-- **They outlive the image.** Clearing deletes kitty's placement (`a=d,d=i`), but Neovim only
-  redraws cells whose contents it thinks changed, so placeholder cells stay wherever the next
-  preview has no new text, and kitty shows their background there. A reset alone gives them the
-  terminal's background, which shows through below short previews, so the fix also sets the image
-  window's (NormalNC's when unfocused, else Normal's; none when the colour scheme has none).
+- **They outlive the image.** Clearing deletes kitty's placement (`a=d,d=i`, which keeps the
+  image's data), but Neovim only redraws cells whose contents it thinks changed, so placeholder
+  cells stay wherever the next preview has no new text: without a repaint, the rest of the picture
+  stays on screen below a short text preview. The nvimx patch draws placeholders on the window's
+  background (NormalNC's when unfocused, else Normal's; none when the colour scheme has none), for
+  whatever kitty shows there once the image is gone, but that isn't enough: the picture still
+  shows there. coil repaints: clearing an image it drew, or drawing it again smaller or elsewhere,
+  runs `:mode` (`image.lua`'s `hide`), which clears the terminal and has Neovim write every cell.
+  `:redraw!` doesn't: Neovim's TUI keeps its own copy of the screen and writes only cells that
+  differ from it, so it sends nothing at all. The repaint happens before anything new is drawn, so
+  it can't erase the next picture.
 - **`restore_cursor` without a save.** The placeholder path ends with `ESC[u` but never sent
-  `ESC[s`. Neovim positions absolutely right after, so no effect was found, but it's a suspect if
-  text ever lands in the wrong place after an image.
+  `ESC[s`, so the terminal's cursor isn't where Neovim's TUI left it, and the TUI's next relative
+  moves land elsewhere: the "Loading thumbnail..." line, removed as the picture is drawn, would be
+  erased off to the side and stay above the picture. coil flushes Neovim's pending updates
+  (`:redraw`) right before image.nvim draws, so they go out while the TUI's idea of the cursor is
+  still right.
 - **Under tmux, image.nvim writes deletes to the current tmux pane's tty**, not stdout. A test or
   repro that inherits `$TMUX` sends them to whatever pane you're in.
+
+These were found by running coil in a detached pane of a separate tmux server (`tmux -L <name>`,
+`$TMUX` unset) and reading the pane's grid with `capture-pane`: tmux keeps placeholder characters
+in its grid like any text, so leftovers can be counted without a graphics terminal. `script -f`
+around Neovim records the bytes it and image.nvim send.
 
 ## Thumbnails
 

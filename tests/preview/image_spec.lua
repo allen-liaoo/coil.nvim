@@ -137,6 +137,63 @@ describe("image previews", function()
     assert.same({ "a" }, h.win_lines(win))
   end)
 
+  ---Count screen clears (`:mode`) while `fn` runs
+  ---@param fn fun()
+  ---@return integer
+  local function repaints(fn)
+    local count = 0
+    vim.cmd.mode = function()
+      count = count + 1
+    end
+    local ok, err = pcall(fn)
+    vim.cmd.mode = nil
+    assert(ok, err)
+    return count
+  end
+
+  it("sends Neovim's pending updates before image.nvim draws past it", function()
+    local calls = {}
+    vim.cmd.redraw = function()
+      table.insert(calls, "redraw")
+    end
+    local from_file = package.loaded["image"].from_file
+    package.loaded["image"].from_file = function(...)
+      local img = from_file(...)
+      local render = img.render
+      function img:render(geometry)
+        table.insert(calls, "render")
+        render(self, geometry)
+      end
+      return img
+    end
+    preview.show(win, target("pic.png"))
+    local ok = h.wait(function()
+      return vim.tbl_contains(calls, "render")
+    end)
+    vim.cmd.redraw = nil
+    assert.is_true(ok)
+    assert.same({ "redraw", "render" }, calls)
+  end)
+
+  it("repaints the screen once a drawn image is removed, so none of it stays", function()
+    preview.show(win, target("pic.png"))
+    wait_drawn(1)
+    assert.equals(
+      1,
+      repaints(function()
+        preview.show(win, target("a.txt"))
+      end)
+    )
+    -- Not for an image that wasn't drawn yet
+    assert.equals(
+      0,
+      repaints(function()
+        preview.show(win, target("pic.png"), { thumbnails = { delay_ms = 1000 } })
+        preview.show(win, target("a.txt"))
+      end)
+    )
+  end)
+
   it("only draws the image the cursor rests on", function()
     make_image("other.png")
     preview.show(win, target("pic.png"), { thumbnails = { delay_ms = 50 } })
@@ -157,6 +214,18 @@ describe("image previews", function()
     assert.is_true(h.wait(function()
       return img.renders[#img.renders].width == 20
     end))
+    -- Smaller, it is cleared and the screen repainted before it's drawn again
+    assert.is_true(img.cleared == false)
+    assert.equals(
+      1,
+      repaints(function()
+        vim.api.nvim_win_set_width(win, 10)
+        vim.api.nvim_exec_autocmds("WinResized", {})
+        h.wait(function()
+          return img.renders[#img.renders].width == 10
+        end)
+      end)
+    )
   end)
 
   ---The dimmed note on an image's preview ("Loading thumbnail...")
