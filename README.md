@@ -95,6 +95,9 @@ Other arguments go to Neovim. After --, all arguments are file names.
 The `coil` binary comes with the plugin in `bin/coil` (Nix users see [here](#nix)). Run `:CoilInstallCli` to put it in  `~/.local/bin/coil`.
 It starts your Neovim with coil's `standalone` configs.
 
+To list coil among your desktop's applications and open directories with it, copy
+[`assets/coil.desktop`](assets/coil.desktop) to `~/.local/share/applications/`. It runs `coil` from `PATH` in your desktop's terminal.
+
 Your config can check the mode with `require("coil").standalone()`, 
 which you can choose to conditionally enable behavior only in standalone mode:
 ```lua

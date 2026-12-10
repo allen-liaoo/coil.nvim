@@ -127,8 +127,8 @@ arguments before Neovim can take `--cwd-file`.
   plugin can't name the Neovim it ends up in (that Neovim is built from it). Shebangs weren't
   the problem, since stdenv patches them.
 - **`coil-cli.nix` wraps `bin/coil` for a given Neovim** (`nvim`, with no default, and an
-  optional `appname`) and installs only `bin/coil`, so it can't collide with the user's own
-  Neovim in one profile. The standalone `coil` and nixvim's `plugins.coil.cli.package` are built
+  optional `appname`) and installs only `bin/coil` and `share/applications/coil.desktop`
+  (`assets/coil.desktop`), so it can't collide with the user's own Neovim in one profile. The standalone `coil` and nixvim's `plugins.coil.cli.package` are built
   with it.
 - **The overlay (`overlays.default`) has coil-cli for any other Neovim,** such as Home Manager's
   `programs.neovim.finalPackage`: `pkgs.coil-cli.override { nvim = ...; }`, and

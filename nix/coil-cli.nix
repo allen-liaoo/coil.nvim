@@ -13,8 +13,8 @@
   nvim ? throw "coil-cli runs a Neovim you give it: coil-cli.override { nvim = <your Neovim>; } (coil-filechooser runs coil-cli)", # required
   appname ? null,
 }:
-# Only coil's command: a Neovim's own bin/nvim and share/ would collide with the user's Neovim when
-# installed into the same profile
+# Only coil's command and its desktop entry: a Neovim's own bin/nvim and share/ would collide with
+# the user's Neovim when installed into the same profile
 let
   version = lib.fileContents ../VERSION;
 in
@@ -43,4 +43,6 @@ runCommandLocal "coil-${version}"
       --set COIL_NVIM '${lib.getExe nvim}' ${
         lib.optionalString (appname != null) "--set COIL_APPNAME ${lib.escapeShellArg appname}"
       }
+    # Its desktop entry, so desktops can list coil and open directories with it
+    install -Dm444 ${../assets/coil.desktop} $out/share/applications/coil.desktop
   ''

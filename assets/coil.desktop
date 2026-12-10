@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=coil File Manager
+GenericName=File Manager
+Icon=system-file-manager
+Comment=Terminal file manager built on Neovim, oil.nvim and coil.nvim
+Terminal=true
+TryExec=coil
+Exec=coil %f
+Type=Application
+MimeType=inode/directory
+Categories=System;FileManager;FileTools;ConsoleOnly
+Keywords=File;Manager;Explorer;Browser;Launcher;Neovim;oil

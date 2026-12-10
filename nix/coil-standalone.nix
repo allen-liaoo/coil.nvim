@@ -2,7 +2,7 @@
 # a Neovim with coil.nvim, oil.nvim, image.nvim (patched), oil-git-status.nvim,
 # oil-lsp-diagnostics.nvim (patched) and mini.icons, started in coil's
 # standalone mode by the plugin's own ../bin/coil (through ./coil-cli.nix). It installs only
-# `bin/coil`, so it never clashes with a Neovim of your own. The file picker is
+# `bin/coil` and its desktop entry, so it never clashes with a Neovim of your own. The file picker is
 # ./coil-termfilechooser.nix. To add coil to your own Neovim, use ./coil-nvim.nix instead.
 #
 #   pkgs.callPackage ./nix/coil-standalone.nix { }
